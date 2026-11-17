@@ -102,13 +102,14 @@ namespace CoreGlow
             return Clamp(usedGb.Value / totalGb.Value * 100);
         }
 
-        /// How full the temperature ring is: 0-100 °C maps to 0-100 %.
+        public const double RingTempMax = 100;                  // °C at which the temperature ring is full
+
+        /// How full the temperature ring is: 0-RingTempMax °C maps to 0-100 %.
         public static double TempFill(double? temp)
         {
             return temp.HasValue ? Clamp(temp.Value / RingTempMax * 100) : 0;
         }
 
-        public const double RingTempMax = 100;
 
         public static string Temp(double? t) { return t.HasValue ? Math.Round(t.Value).ToString(Inv) + "°" : "--"; }
         public static string Pct(double? p) { return p.HasValue ? Math.Round(Clamp(p.Value)).ToString(Inv) + "%" : "--%"; }

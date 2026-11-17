@@ -110,7 +110,7 @@ namespace CoreGlow
     public class Snapshot
     {
         public double? CpuLoad, CpuTemp, GpuLoad, GpuTemp, RamUsed, RamTotal, VramUsed, VramTotal;
-        public string CpuName = "", GpuName = "", Note = "";
+        public string Note = "";                                  // yellow line at the bottom of the card
         public Snapshot Clone() { return (Snapshot)MemberwiseClone(); }
     }
 
@@ -159,7 +159,6 @@ namespace CoreGlow
     public class SensorReader
     {
         public const string NoteNoAdmin = "Chạy không có quyền Admin: không đọc được nhiệt độ CPU";
-        public const string NoteNoPawnIO = "Chưa cài PawnIO: chuột phải → Cài PawnIO";
         public const string NoteLhmFail = "Không nạp được LibreHardwareMonitor";
         public const string NoteSensorErr = "Lỗi đọc cảm biến (xem widget.log)";
 
@@ -170,7 +169,6 @@ namespace CoreGlow
         Snapshot data = new Snapshot();
         object computer;
         string lhmNote = "", lastError;
-        int cpuTempMisses;
         PerformanceCounter cpuCounter;
 
         public SensorReader(bool demo, bool isAdmin)
@@ -231,7 +229,6 @@ namespace CoreGlow
         {
             return new Snapshot
             {
-                CpuName = "Demo CPU", GpuName = "Demo GPU",
                 CpuTemp = 58 + 22 * Math.Sin(t / 7), CpuLoad = 45 + 40 * Math.Sin(t / 3),
                 GpuTemp = 62 + 24 * Math.Sin(t / 9 + 2), GpuLoad = 50 + 45 * Math.Sin(t / 4 + 1),
                 RamUsed = 11 + 3 * Math.Sin(t / 11), RamTotal = 15.8,
@@ -266,14 +263,10 @@ namespace CoreGlow
                 try
                 {
                     var hw = Lhm.Read(computer);
-                    string cpuName, gpuName;
-                    double? a, b, c, d;
-                    Picker.PickCpu(hw, out cpuName, out a, out b);
-                    s.CpuName = cpuName ?? ""; s.CpuLoad = a; s.CpuTemp = b;
-                    Picker.PickGpu(hw, out gpuName, out a, out b);
-                    s.GpuName = gpuName ?? ""; s.GpuLoad = a; s.GpuTemp = b;
-                    Picker.PickVram(hw, out c, out d);
-                    s.VramUsed = c; s.VramTotal = d;
+                    string name;                                  // names are only printed by --sensors
+                    Picker.PickCpu(hw, out name, out s.CpuLoad, out s.CpuTemp);
+                    Picker.PickGpu(hw, out name, out s.GpuLoad, out s.GpuTemp);
+                    Picker.PickVram(hw, out s.VramUsed, out s.VramTotal);
                 }
                 catch (Exception ex)
                 {
@@ -290,11 +283,9 @@ namespace CoreGlow
             double total, used;
             if (Win.GetMemory(out total, out used)) { s.RamTotal = total; s.RamUsed = used; }
 
-            cpuTempMisses = s.CpuTemp.HasValue ? 0 : cpuTempMisses + 1;
             if (lhmNote != "") s.Note = lhmNote;
             else if (error != null) s.Note = NoteSensorErr;
             else if (!isAdmin) s.Note = NoteNoAdmin;
-            else if (cpuTempMisses >= 3) s.Note = NoteNoPawnIO;
             Publish(s);
         }
     }

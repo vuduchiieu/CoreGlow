@@ -15,7 +15,6 @@ namespace CoreGlow
         public double Scale = 1.0;
         public bool Locked = false;
         public bool ShowBg = true;
-        public bool PawnIOAsked = false;     // asked once on first run whether to install PawnIO
 
         readonly string path;
 
@@ -35,7 +34,6 @@ namespace CoreGlow
                 if (s.HasValue) c.Scale = Math.Max(ScaleMin, Math.Min(ScaleMax, s.Value));
                 c.Locked = GetBool(d, "locked", c.Locked);
                 c.ShowBg = GetBool(d, "show_bg", c.ShowBg);
-                c.PawnIOAsked = GetBool(d, "pawnio_asked", c.PawnIOAsked);
             }
             catch (Exception ex)
             {
@@ -55,7 +53,6 @@ namespace CoreGlow
                 d["scale"] = Scale;
                 d["locked"] = Locked;
                 d["show_bg"] = ShowBg;
-                d["pawnio_asked"] = PawnIOAsked;
                 string tmp = path + ".tmp";
                 File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(d));
                 if (File.Exists(path)) File.Delete(path);

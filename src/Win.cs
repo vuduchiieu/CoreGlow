@@ -163,12 +163,19 @@ namespace CoreGlow
         public static string SetupPath { get { return Path.Combine(Program.AppDir, "redist", "PawnIO_setup.exe"); } }
         public static bool HasSetup { get { return File.Exists(SetupPath); } }
 
+        /// Installed = PawnIO's own uninstall entry exists and its folder is there (that is where
+        /// LibreHardwareMonitor finds it). The driver service alone is not enough: uninstalling
+        /// PawnIO can leave the service registered until the next reboot.
         public static bool IsInstalled()
         {
             try
             {
-                using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\PawnIO"))
-                    return k != null;
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"))
+                {
+                    if (k == null) return false;
+                    string dir = k.GetValue("InstallLocation") as string;
+                    return string.IsNullOrEmpty(dir) || Directory.Exists(dir);
+                }
             }
             catch { return false; }
         }
@@ -220,20 +227,8 @@ namespace CoreGlow
     static class Autostart
     {
         const string TaskName = "CoreGlow";
-        const string OldTaskName = "PCWidget";                // name used before the rename
 
         public static bool IsEnabled() { return TaskExists(TaskName); }
-
-        /// A "PCWidget" task from before the rename becomes a "CoreGlow" task for this exe.
-        public static void MigrateOldTask()
-        {
-            if (!TaskExists(OldTaskName)) return;
-            string err, output;
-            if (!Set(true, out err)) return;
-            if (PowerShell("Unregister-ScheduledTask -TaskName " + Q(OldTaskName) + " -Confirm:$false -ErrorAction Stop",
-                           out output, out err) == 0)
-                Log.Info("Startup task renamed PCWidget -> CoreGlow");
-        }
 
         static bool TaskExists(string name)
         {

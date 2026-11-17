@@ -117,10 +117,10 @@ namespace CoreGlow
             {
                 var c = Config.Load(path);
                 Check(c.Scale == 1.0 && c.ShowBg && !c.Locked && c.Px == null, "config defaults");
-                c.Px = -304; c.Py = 24; c.Scale = 1.5; c.Locked = true; c.ShowBg = false; c.PawnIOAsked = true;
+                c.Px = -304; c.Py = 24; c.Scale = 1.5; c.Locked = true; c.ShowBg = false;
                 c.Save();
                 var d = Config.Load(path);
-                Check(d.Px == -304 && d.Py == 24 && d.Scale == 1.5 && d.Locked && !d.ShowBg && d.PawnIOAsked,
+                Check(d.Px == -304 && d.Py == 24 && d.Scale == 1.5 && d.Locked && !d.ShowBg,
                       "config round trip");
                 File.WriteAllText(path, "{ not json");
                 var e = Config.Load(path);

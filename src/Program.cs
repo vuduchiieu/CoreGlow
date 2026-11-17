@@ -39,9 +39,7 @@ namespace CoreGlow
         static int Main(string[] args)
         {
             var opts = new HashSet<string>(args.Select(a => a.ToLowerInvariant()));
-            string migrated = opts.Contains("--selftest") || opts.Contains("--sensors") ? null : MigrateOldData();
             Log.Init(Path.Combine(DataDir, "coreglow.log"));
-            if (migrated != null) Log.Info(migrated);
             AppDomain.CurrentDomain.AssemblyResolve += ResolveFromLib;
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Error("Unhandled exception", e.ExceptionObject as Exception);
             Win.UnblockFiles(LibDir);
@@ -51,6 +49,21 @@ namespace CoreGlow
                 Win.AttachOrAllocConsole();
                 Log.Init(null);                         // its deliberate bad-config case must not hit the real log
                 return SelfTest.Run();
+            }
+
+            // Used by the installer / "Apps" in Windows Settings.
+            if (opts.Contains("--autostart-on") || opts.Contains("--autostart-off"))
+            {
+                string err;
+                bool on = opts.Contains("--autostart-on");
+                if (!on && !Autostart.IsEnabled()) return 0;
+                return Autostart.Set(on, out err) ? 0 : 1;
+            }
+            if (opts.Contains("--uninstall"))
+            {
+                if (!Win.IsAdmin() && !opts.Contains("--elevated"))
+                    return Win.RelaunchElevated("--uninstall") ? 0 : 1;
+                return Uninstaller.Run();
             }
 
             if (opts.Contains("--sensors"))
@@ -74,9 +87,7 @@ namespace CoreGlow
                 if (args[i].ToLowerInvariant() == "--theme") forcedTheme = args[i + 1].ToLowerInvariant();
 
             Mutex mutex;
-            // --restart: started by the widget itself (after installing PawnIO); wait for the old one to exit
-            if (!TryAcquire(demo ? DemoMutexName : MutexName, out mutex) &&
-                !(opts.Contains("--restart") && WaitAcquire(MutexName, out mutex)))
+            if (!TryAcquire(demo ? DemoMutexName : MutexName, out mutex))
             {
                 Log.Info("Another instance is running, exit");
                 return 0;
@@ -91,6 +102,13 @@ namespace CoreGlow
                 if (!TryAcquire(MutexName, out mutex)) return 0;
             }
 
+            // CPU temperatures need the PawnIO driver: the app only runs once it is installed.
+            if (!demo && !EnsurePawnIO())
+            {
+                Release(mutex);
+                return 0;
+            }
+
             Log.Info(string.Format("Start (demo={0} admin={1} version={2})", demo, admin,
                 Assembly.GetExecutingAssembly().GetName().Version));
             var reader = new SensorReader(demo, admin);
@@ -101,9 +119,7 @@ namespace CoreGlow
             {
                 // A small transparent (layered) window is cheaper to draw on the CPU than on the
                 // GPU, which would have to copy every frame back for Windows to composite it.
-                // COREGLOW_RENDER=gpu switches back (for comparison).
-                if (Environment.GetEnvironmentVariable("COREGLOW_RENDER") != "gpu")
-                    System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+                System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 var app = new Application();
                 app.ShutdownMode = ShutdownMode.OnMainWindowClose;
                 app.DispatcherUnhandledException += (s, e) =>
@@ -124,52 +140,25 @@ namespace CoreGlow
             return exitCode;
         }
 
-        // Before the rename the app kept its settings in %APPDATA%\PCWidget: carry the config
-        // (position, size, options) over once, then remove the old folder.
-        static string MigrateOldData()
+        /// True when PawnIO is (now) installed. Otherwise asks; No / cancelled UAC / failed setup
+        /// means the app does not start (asked again next launch).
+        static bool EnsurePawnIO()
         {
-            if (Environment.GetEnvironmentVariable("COREGLOW_DATA") != null) return null;
-            string old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PCWidget");
-            try
+            if (PawnIO.IsInstalled()) return true;
+            if (!PawnIO.HasSetup)
             {
-                string oldConfig = Path.Combine(old, "config.json");
-                string newConfig = Path.Combine(DataDir, "config.json");
-                // (DataDir itself may already exist, e.g. created by a --selftest run)
-                if (!File.Exists(oldConfig) || File.Exists(newConfig)) return null;
-                Directory.CreateDirectory(DataDir);
-                File.Copy(oldConfig, newConfig);
-                Directory.Delete(old, true);
-                return "Moved settings from " + old;
+                Log.Warn("PawnIO missing and redist\\PawnIO_setup.exe not found: running without CPU temperature");
+                return true;
             }
-            catch (Exception ex)
+            if (!Dialog.Ask("Cần cài driver PawnIO để đọc nhiệt độ CPU", null, "Cài đặt", "Thoát"))
             {
-                return "Could not move settings from " + old + ": " + ex.Message;
+                Log.Info("PawnIO install declined, exit");
+                return false;
             }
-        }
-
-        static bool WaitAcquire(string name, out Mutex mutex)
-        {
-            for (int i = 0; i < 40; i++)
-            {
-                Thread.Sleep(250);
-                if (TryAcquire(name, out mutex)) return true;
-            }
-            mutex = null;
+            string err;
+            if (PawnIO.Install(out err)) return true;
+            Log.Warn("PawnIO install failed, exit: " + err);
             return false;
-        }
-
-        /// Start a fresh copy (same rights as this one) and let it take over once this one exits.
-        public static void Restart()
-        {
-            try
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ExePath, "--restart")
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = AppDir,
-                });
-            }
-            catch (Exception ex) { Log.Error("Restart failed", ex); }
         }
 
         static bool TryAcquire(string name, out Mutex mutex)

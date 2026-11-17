@@ -1,2 +1,16 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Windows-only project: keep Windows line endings in the working tree
+*.cs        text eol=crlf
+*.bat       text eol=crlf
+*.config    text eol=crlf
+*.manifest  text eol=crlf
+*.txt       text eol=crlf
+*.md        text eol=crlf
+
+# Binaries: never touch line endings, no text diffs
+*.dll       binary
+*.exe       binary
+*.ico       binary
+*.png       binary

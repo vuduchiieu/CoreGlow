@@ -1,0 +1,29 @@
+# --- Build output (recreate with build.bat: dist\CoreGlowSetup.exe) ---
+dist/
+bin/
+obj/
+*.pdb
+
+# --- Editors / IDEs ---
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# --- Claude Code local settings ---
+.claude/settings.local.json
+
+# --- Runtime / temp files ---
+*.log
+*.log.1
+*.tmp
+config.json
+
+# --- OS clutter ---
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Note: lib/ (LibreHardwareMonitor DLLs) and redist/ (PawnIO installer) ARE committed:
+# build.bat needs them, and both licenses allow redistribution (see NOTICE.txt).

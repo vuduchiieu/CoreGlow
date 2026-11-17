@@ -26,7 +26,7 @@ namespace CoreGlow
 
     public class WidgetWindow : Window
     {
-        // Layout in logical px before scaling (same design as the card shown in the README).
+        // Layout in logical px before scaling (the "Cỡ" menu / mouse wheel scale everything).
         const double BaseW = 260, BaseH = 144, NoteH = 16, CardRadius = 18;
         const double ShadowMargin = 16;                       // room for the drop shadow (background on)
         const double RingR = 40, RingW = 8, RingCy = 60;
@@ -44,7 +44,6 @@ namespace CoreGlow
         readonly Config cfg;
         readonly string forcedTheme;
         readonly bool admin, demo;
-        bool installingPawnIO;
         Theme t;
         Snapshot data = new Snapshot();
 
@@ -117,8 +116,6 @@ namespace CoreGlow
                 Place();
                 tick.Start();
                 if (admin && !demo) FixAutostartInBackground();
-                if (PawnIOMissing() && !cfg.PawnIOAsked)
-                    Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(OfferPawnIO));
             };
             LocationChanged += (s, e) => { if (positioned) { saveTimer.Stop(); saveTimer.Start(); } };
             MouseLeftButtonDown += OnLeftDown;
@@ -296,12 +293,6 @@ namespace CoreGlow
                 size.Items.Add(Item(v + "%", (int)Math.Round(cfg.Scale * 100) == v, () => SetScale(v / 100.0)));
             menu.Items.Add(size);
             menu.Items.Add(new Separator());
-            if (PawnIOMissing())
-            {
-                menu.Items.Add(new Separator());
-                menu.Items.Add(Item(installingPawnIO ? "Đang cài PawnIO..." : "Cài PawnIO (nhiệt độ CPU)", false,
-                                    () => { if (!installingPawnIO) InstallPawnIO(); }));
-            }
             bool auto = Autostart.IsEnabled();
             menu.Items.Add(Item("Khởi động cùng Windows", auto, () => SetAutostart(!auto)));
             menu.Items.Add(new Separator());
@@ -324,55 +315,10 @@ namespace CoreGlow
             string err;
             if (Autostart.Set(on, out err)) return;
             string hint = Win.IsAdmin() ? "" : "\n\nCần chạy widget với quyền Admin.";
-            MessageBox.Show(this, "Không " + (on ? "bật" : "tắt") + " được tự khởi động:\n" + err + hint, "CoreGlow",
-                            MessageBoxButton.OK, MessageBoxImage.Warning);
+            Dialog.Info("Không " + (on ? "bật" : "tắt") + " được tự khởi động", err + hint);
         }
 
-        // ---- PawnIO (driver for CPU temperatures) ---------------------------------
-
-        bool PawnIOMissing() { return !demo && PawnIO.HasSetup && !PawnIO.IsInstalled(); }
-
-        // First run on a PC without PawnIO: ask once (the menu item stays available afterwards).
-        void OfferPawnIO()
-        {
-            cfg.PawnIOAsked = true;
-            cfg.Save();
-            var answer = MessageBox.Show(this, 
-                "Máy này chưa có driver PawnIO nên widget chưa đọc được nhiệt độ CPU.\n\n" +
-                "Cài PawnIO ngay? Bộ cài chính chủ đi kèm app, mất vài giây, xong widget tự mở lại.\n" +
-                "(Để sau cũng được: chuột phải vào widget → Cài PawnIO.)",
-                "CoreGlow", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (answer == MessageBoxResult.Yes) InstallPawnIO();
-        }
-
-        void InstallPawnIO()
-        {
-            installingPawnIO = true;
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                string err;
-                bool ok = PawnIO.Install(out err);
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    installingPawnIO = false;
-                    if (ok)
-                    {
-                        // LibreHardwareMonitor looks for the driver when it starts: restart to use it.
-                        Log.Info("PawnIO installed, restarting");
-                        Program.Restart();
-                        Close();
-                    }
-                    else
-                    {
-                        MessageBox.Show(this, "Không cài được PawnIO:\n" + err +
-                                        "\n\nCó thể cài tay: winget install --id namazso.PawnIO -e",
-                                        "CoreGlow", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }
-                }));
-            });
-        }
-
-        // A task left by an older version (e.g. the Python one) points at another program:
+        // A task left by an older version (or an old folder location) points at another program:
         // re-register it for this exe so "start with Windows" keeps working.
         void FixAutostartInBackground()
         {
@@ -380,7 +326,6 @@ namespace CoreGlow
             {
                 try
                 {
-                    Autostart.MigrateOldTask();
                     if (!Autostart.IsEnabled()) return;
                     string exe = Autostart.TaskExecutable();
                     if (exe == null || string.Equals(exe.Trim('"'), Program.ExePath, StringComparison.OrdinalIgnoreCase)) return;
