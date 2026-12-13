@@ -23,6 +23,20 @@ namespace CoreGlow
             return LevelKeys[LevelKeys.Length - 1];
         }
 
+        // Ping (ms) has its own scale, lower is better: below 50 green, 50-99 yellow, 100-149 orange,
+        // 150+ or no reply red.
+        public static readonly double[] PingLevels = { 50, 100, 150 };
+
+        public static string PingKey(double? ms, bool has)
+        {
+            if (!has) return "none";
+            if (!ms.HasValue) return "hot";
+            if (ms.Value < PingLevels[0]) return "good";
+            if (ms.Value < PingLevels[1]) return "mid";
+            if (ms.Value < PingLevels[2]) return "warm";
+            return "hot";
+        }
+
         public string Name;
         public Dictionary<string, Color[]> Levels;
         public Color Label, Muted, Note, CardTop, CardBottom, CardBorder, Sheen, Shadow, Track, TrackBare, Halo, Knob;
@@ -113,6 +127,23 @@ namespace CoreGlow
 
         public static string Temp(double? t) { return t.HasValue ? Math.Round(t.Value).ToString(Inv) + "°" : "--"; }
         public static string Pct(double? p) { return p.HasValue ? Math.Round(Clamp(p.Value)).ToString(Inv) + "%" : "--%"; }
+
+        /// "23" (ms), "999+" when huge, "×" for no reply, "--" before the first answer.
+        public static string Ping(double? ms, bool has)
+        {
+            if (!has) return "--";
+            if (!ms.HasValue) return "×";
+            return ms.Value > 999 ? "999+" : Math.Round(ms.Value).ToString(Inv);
+        }
+
+        /// Disk speed: "0,4" / "12,3" / "123" MB/s, "1,2 GB/s" above 1000 MB/s.
+        public static string Rate(double? mb)
+        {
+            if (!mb.HasValue) return "-- MB/s";
+            double v = mb.Value;
+            if (v >= 1000) return (v / 1024).ToString("0.0", Inv).Replace('.', ',') + " GB/s";
+            return v.ToString(v >= 100 ? "0" : "0.0", Inv).Replace('.', ',') + " MB/s";
+        }
 
         public static double Clamp(double v) { return Math.Max(0, Math.Min(100, v)); }
     }

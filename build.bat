@@ -27,7 +27,7 @@ if not exist "%APPOUT%\lib" mkdir "%APPOUT%\lib"
 if not exist "%APPOUT%\redist" mkdir "%APPOUT%\redist"
 "%FW%\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 ^
   /out:"%APPOUT%\CoreGlow.exe" /win32manifest:src\app.manifest /win32icon:assets\CoreGlow.ico %REFS% ^
-  /r:"%FW%\System.Web.Extensions.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll ^
+  /r:"%FW%\System.Web.Extensions.dll" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Management.dll ^
   /r:lib\LibreHardwareMonitorLib.dll src\*.cs
 if errorlevel 1 goto :failed
 copy /y src\app.config "%APPOUT%\CoreGlow.exe.config" >nul

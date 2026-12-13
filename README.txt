@@ -20,9 +20,17 @@ Sử dụng
 -------
 - Vòng tròn: nhiệt độ (0-100°C). Số to = nhiệt độ, số nhỏ = % usage.
 - Thanh ngang: RAM (cột CPU) và VRAM (cột GPU).
+- Giữa hai vòng: PING (ms) tới 1.1.1.1, đo mỗi giây. Xanh lá <50, vàng 50-99, cam 100-149,
+  đỏ từ 150; "×" = mất gói / không có mạng.
+- Dòng dưới cùng: tiền điện tháng này (4.000 đ/kWh), tự về 0 ngày 1 hằng tháng.
+  Điện tính ở ổ cắm: CPU + card màn hình đo thật; main, RAM, SSD, quạt (theo tốc độ quạt),
+  hao hụt nguồn 750 W Gold (theo tải) và 2 màn hình (chỉ khi màn sáng) là ước tính.
+  Các con số ước tính nằm ở đầu src\Power.cs. Chỉ tính lúc CoreGlow đang chạy.
+- Chuột phải > Chi tiết…: tiền điện, điện năng, thời gian bật, CPU/GPU/RAM/VRAM/ping
+  theo ngày / tuần / tháng / năm (phím ← → để lùi/tiến, Esc để đóng).
 - Màu chung cho vòng, thanh và %: xanh dương <50, xanh lá 50-64, vàng 65-74, cam 75-84, đỏ từ 85.
 - Kéo bằng chuột trái để di chuyển; lăn chuột để phóng to/thu nhỏ.
-- Chuột phải: Khoá vị trí, Hiện nền, Cỡ, Khởi động cùng Windows, Thoát.
+- Chuột phải: Chi tiết…, Khoá vị trí, Hiện nền, Cỡ, Khởi động cùng Windows, Thoát.
   Tắt "Hiện nền" để chỉ còn vòng + số (hợp để đặt trên game chạy Borderless/Windowed).
 - Tự đổi sáng/tối theo Windows. Luôn nằm trên cùng.
 - "Khởi động cùng Windows" tạo task CoreGlow trong Task Scheduler (quyền cao nhất,
@@ -36,7 +44,8 @@ Dòng cảnh báo vàng ở đáy
 Dòng lệnh
 ---------
   CoreGlow.exe --demo       dữ liệu giả, thử giao diện, không cần Admin
-  CoreGlow.exe --sensors    in toàn bộ cảm biến (để sửa tên sensor trong src\Sensors.cs)
+  CoreGlow.exe --sensors    in toàn bộ cảm biến (để sửa tên sensor trong src\Sensors.cs),
+                            đồng thời lưu ra %APPDATA%\CoreGlow\sensors.txt
   CoreGlow.exe --selftest   chạy bộ kiểm tra logic
   CoreGlow.exe --uninstall  gỡ app (Settings > Apps dùng lệnh này)
 
@@ -55,5 +64,6 @@ Build từ mã nguồn
   redist\  bộ cài PawnIO chính chủ
   assets\  icon
 
-Dữ liệu: %APPDATA%\CoreGlow\config.json và coreglow.log.
+Dữ liệu: %APPDATA%\CoreGlow\config.json, coreglow.log và history\YYYY-MM.csv (lịch sử theo giờ,
+mỗi tháng một file, ghi mỗi phút).
 Ghi công thư viện: xem NOTICE.txt

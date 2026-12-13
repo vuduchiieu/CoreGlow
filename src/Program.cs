@@ -2,10 +2,11 @@
 // C# 5 / WPF on .NET Framework 4.8 (built into Windows 10/11). Build with build.bat.
 //
 //   CoreGlow.exe             normal (asks for Admin via UAC to read CPU temperature)
-//   CoreGlow.exe --demo      fake data, no Admin / sensors needed
+//   CoreGlow.exe --demo      fake data (ping too), no Admin / sensors needed
 //   CoreGlow.exe --sensors   print every hardware sensor, then exit
 //   CoreGlow.exe --selftest  run the built-in logic tests, then exit
 //   --theme light|dark       force a theme (testing)
+//   --detail                 also open the "Chi tiết" window (testing)
 
 using System;
 using System.Collections.Generic;
@@ -32,6 +33,7 @@ namespace CoreGlow
         public static readonly string DataDir = Environment.GetEnvironmentVariable("COREGLOW_DATA") ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CoreGlow");
 
+        public static bool OpenDetail;
         const string MutexName = "CoreGlow_SingleInstance";
         const string DemoMutexName = "CoreGlow_SingleInstance_Demo";
 
@@ -81,7 +83,23 @@ namespace CoreGlow
                 return rc;
             }
 
+            if (opts.Contains("--snapshot"))                // --snapshot <folder>: PNGs of the detail window, demo data
+            {
+                string dir = args.SkipWhile(a => a.ToLowerInvariant() != "--snapshot").Skip(1).FirstOrDefault() ?? ".";
+                Directory.CreateDirectory(dir);
+                var rec = new Recorder(Path.Combine(dir, "history"), new PingMonitor(true), true);
+                foreach (var theme in new[] { "dark", "light" })
+                {
+                    DetailWindow.SaveSnapshot(rec, theme, Period.Day, -1, Path.Combine(dir, "detail_day_" + theme + ".png"));
+                    DetailWindow.SaveSnapshot(rec, theme, Period.Month, 3, Path.Combine(dir, "detail_month_" + theme + ".png"));
+                }
+                DetailWindow.SaveSnapshot(rec, "dark", Period.Year, 4, Path.Combine(dir, "detail_year_dark.png"));
+                DetailWindow.SaveSnapshot(rec, "light", Period.Week, 2, Path.Combine(dir, "detail_week_light.png"));
+                return 0;
+            }
+
             bool demo = opts.Contains("--demo");
+            OpenDetail = opts.Contains("--detail");
             string forcedTheme = null;
             for (int i = 0; i + 1 < args.Length; i++)
                 if (args[i].ToLowerInvariant() == "--theme") forcedTheme = args[i + 1].ToLowerInvariant();
@@ -112,8 +130,12 @@ namespace CoreGlow
             Log.Info(string.Format("Start (demo={0} admin={1} version={2})", demo, admin,
                 Assembly.GetExecutingAssembly().GetName().Version));
             var reader = new SensorReader(demo, admin);
-            reader.Start();
             var cfg = Config.Load(Path.Combine(DataDir, "config.json"));
+            var ping = new PingMonitor(demo);
+            var recorder = new Recorder(Path.Combine(DataDir, "history"), ping, demo);
+            reader.OnSample = recorder.Add;
+            ping.Start();
+            reader.Start();
             int exitCode = 0;
             try
             {
@@ -127,12 +149,14 @@ namespace CoreGlow
                     Log.Error("UI exception", e.Exception);
                     e.Handled = true;                   // never crash on a paint/menu error
                 };
-                var window = new WidgetWindow(reader, cfg, forcedTheme, admin, demo);
+                var window = new WidgetWindow(reader, ping, recorder, cfg, forcedTheme, admin, demo);
                 exitCode = app.Run(window);
             }
             finally
             {
                 reader.Stop();
+                ping.Stop();
+                recorder.Flush();
                 cfg.Save();
                 Release(mutex);
                 Log.Info("Exit");

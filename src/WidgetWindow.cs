@@ -27,7 +27,8 @@ namespace CoreGlow
     public class WidgetWindow : Window
     {
         // Layout in logical px before scaling (the "Cỡ" menu / mouse wheel scale everything).
-        const double BaseW = 260, BaseH = 144, NoteH = 16, CardRadius = 18;
+        const double BaseW = 260, BaseH = 182, NoteH = 16, CardRadius = 18;
+        const double CostLineY = 138, SsdRowY = 150, CostRowY = 169;   // SSD speed row, electricity cost row
         const double ShadowMargin = 16;                       // room for the drop shadow (background on)
         const double RingR = 40, RingW = 8, RingCy = 60;
         const double Sweep = 270, StartDeg = 90 + Sweep / 2;  // ring opens at the bottom
@@ -41,11 +42,17 @@ namespace CoreGlow
         static readonly FontFamily Font = new FontFamily("Segoe UI Variable Display, Segoe UI");
 
         readonly SensorReader reader;
+        readonly PingMonitor ping;
+        readonly Recorder recorder;
+        DetailWindow detail;
         readonly Config cfg;
         readonly string forcedTheme;
         readonly bool admin, demo;
         Theme t;
         Snapshot data = new Snapshot();
+        double? pingMs;
+        bool pingHas;
+        double monthCost;
 
         readonly Grid root = new Grid();
         readonly ScaleTransform scaleTf = new ScaleTransform(1, 1);
@@ -62,9 +69,11 @@ namespace CoreGlow
         readonly Dictionary<string, ImageBrush> ringBrushes = new Dictionary<string, ImageBrush>();
         readonly Dictionary<string, ResourceDictionary> menuStyles = new Dictionary<string, ResourceDictionary>();
 
-        public WidgetWindow(SensorReader reader, Config cfg, string forcedTheme, bool admin, bool demo)
+        public WidgetWindow(SensorReader reader, PingMonitor ping, Recorder recorder, Config cfg, string forcedTheme, bool admin, bool demo)
         {
             this.reader = reader;
+            this.ping = ping;
+            this.recorder = recorder;
             this.cfg = cfg;
             this.forcedTheme = forcedTheme;
             this.admin = admin;
@@ -108,6 +117,8 @@ namespace CoreGlow
             {
                 hwnd = new WindowInteropHelper(this).Handle;
                 Win.MakeToolWindow(hwnd);
+                Win.WatchDisplayState(hwnd);                  // screens off -> monitors stop counting
+                HwndSource.FromHwnd(hwnd).AddHook(WndProc);
             };
             Loaded += (s, e) => Refresh();
             // Position only after WPF has shown the window (it re-applies Left/Top until then).
@@ -116,12 +127,37 @@ namespace CoreGlow
                 Place();
                 tick.Start();
                 if (admin && !demo) FixAutostartInBackground();
+                if (Program.OpenDetail) ShowDetail();
             };
             LocationChanged += (s, e) => { if (positioned) { saveTimer.Stop(); saveTimer.Start(); } };
             MouseLeftButtonDown += OnLeftDown;
             MouseRightButtonUp += (s, e) => { ShowMenu(); e.Handled = true; };
             MouseWheel += (s, e) => SetScale(cfg.Scale + (e.Delta > 0 ? ScaleStep : -ScaleStep));
-            Closing += (s, e) => { tick.Stop(); SavePos(); };
+            Closing += (s, e) =>
+            {
+                tick.Stop();
+                SavePos();
+                if (detail != null) detail.Close();
+            };
+        }
+
+        IntPtr WndProc(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
+        {
+            bool? on = Win.DisplayStateChange(msg, w, l);
+            if (on.HasValue) Displays.On = on.Value;
+            return IntPtr.Zero;
+        }
+
+        void ShowDetail()
+        {
+            if (detail == null)
+            {
+                detail = new DetailWindow(recorder, forcedTheme);
+                detail.Closed += (s, e) => detail = null;
+                detail.Show();
+            }
+            if (detail.WindowState == WindowState.Minimized) detail.WindowState = WindowState.Normal;
+            detail.Activate();
         }
 
         // ---- data ------------------------------------------------------------------
@@ -130,6 +166,8 @@ namespace CoreGlow
         {
             bool hadNote = data.Note != "";
             data = reader.GetSnapshot();
+            pingMs = ping.Latest(out pingHas);
+            monthCost = Power.Cost(recorder.MonthWh());
             SyncTheme(false);
             if (hadNote != (data.Note != "")) ApplyLayout();
 
@@ -286,6 +324,8 @@ namespace CoreGlow
             menu.Resources = res;
             menu.Style = (Style)res["Menu"];
 
+            menu.Items.Add(Item("Chi tiết…", false, ShowDetail));
+            menu.Items.Add(new Separator());
             menu.Items.Add(Item("Khoá vị trí", cfg.Locked, () => { cfg.Locked = !cfg.Locked; cfg.Save(); }));
             menu.Items.Add(Item("Hiện nền", cfg.ShowBg, () => SetShowBg(!cfg.ShowBg)));
             var size = new MenuItem { Header = "Cỡ" };
@@ -499,6 +539,9 @@ namespace CoreGlow
             Gauge(dc, BaseW * 0.75, "GPU", data.GpuTemp, data.GpuLoad, cur[1]);
             MemBar(dc, BaseW * 0.25, "RAM", data.RamUsed, data.RamTotal, cur[2]);
             MemBar(dc, BaseW * 0.75, "VRAM", data.VramUsed, data.VramTotal, cur[3]);
+            PingColumn(dc, BaseW / 2);
+            SsdRow(dc);
+            CostRow(dc);
             if (data.Note != "")
             {
                 var ft = Text(data.Note, 10, FontWeights.Normal, t.Note);
@@ -539,6 +582,45 @@ namespace CoreGlow
             CenterText(dc, Fmt.Temp(temp), 28, FontWeights.Bold, t.Level(tKey), cx, cy - 6);
             CenterText(dc, Fmt.Pct(load), 11, FontWeights.SemiBold, t.Level(uKey), cx, cy + 16);
             CenterText(dc, Spaced(label), 10, FontWeights.Bold, t.Label, cx, cy + RingR - 1);
+        }
+
+        /// Small column in the gap between the two rings: "PING", round trip, "ms".
+        void PingColumn(DrawingContext dc, double cx)
+        {
+            string key = Theme.PingKey(pingMs, pingHas);
+            CenterText(dc, Spaced("PING"), 8, FontWeights.Bold, t.Muted, cx, RingCy - 15);
+            CenterText(dc, Fmt.Ping(pingMs, pingHas), 15, FontWeights.Bold, t.Level(key), cx, RingCy + 1);
+            CenterText(dc, "ms", 9, FontWeights.SemiBold, t.Muted, cx, RingCy + 15);
+        }
+
+        /// SSD read / write speed (all disks).
+        void SsdRow(DrawingContext dc)
+        {
+            double left = BaseW * 0.25 - MemBarW / 2, right = BaseW * 0.75 + MemBarW / 2;
+            var name = Text(Spaced("SSD"), 9, FontWeights.Bold, t.Muted);
+            Draw(dc, name, new Point(left, SsdRowY - name.Height / 2));
+            var parts = new[]
+            {
+                Text("Đọc ", 10, FontWeights.Normal, t.Muted), Text(Fmt.Rate(data.DiskRead), 11, FontWeights.SemiBold, t.Label),
+                Text("   Ghi ", 10, FontWeights.Normal, t.Muted), Text(Fmt.Rate(data.DiskWrite), 11, FontWeights.SemiBold, t.Label),
+            };
+            double x = right - parts.Sum(p => p.WidthIncludingTrailingWhitespace);
+            foreach (var p in parts)
+            {
+                Draw(dc, p, new Point(x, SsdRowY + 4 - p.Baseline));   // shared baseline
+                x += p.WidthIncludingTrailingWhitespace;
+            }
+        }
+
+        /// Bottom row: electricity cost so far this month (resets on the 1st).
+        void CostRow(DrawingContext dc)
+        {
+            double left = BaseW * 0.25 - MemBarW / 2, right = BaseW * 0.75 + MemBarW / 2;
+            if (!Bare) dc.DrawRectangle(B(t.Track), null, new Rect(left, CostLineY, right - left, 1));
+            var name = Text(Spaced("ĐIỆN T" + DateTime.Now.Month), 9, FontWeights.Bold, t.Muted);
+            Draw(dc, name, new Point(left, CostRowY - name.Height / 2));
+            var amount = Text(FmtMoney.Vnd(monthCost), 12, FontWeights.SemiBold, t.Label);
+            Draw(dc, amount, new Point(right - amount.Width, CostRowY - amount.Height / 2));
         }
 
         void MemBar(DrawingContext dc, double cx, string label, double? used, double? total, double fill)
