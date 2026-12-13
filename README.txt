@@ -28,6 +28,9 @@ Sử dụng
   Các con số ước tính nằm ở đầu src\Power.cs. Chỉ tính lúc CoreGlow đang chạy.
 - Chuột phải > Chi tiết…: tiền điện, điện năng, thời gian bật, CPU/GPU/RAM/VRAM/ping
   theo ngày / tuần / tháng / năm (phím ← → để lùi/tiến, Esc để đóng).
+  Ô "Ứng dụng": app nào dùng bao nhiêu CPU, GPU, RAM, ổ cứng, mạng trong khoảng đang xem;
+  bấm một cột trên biểu đồ để xem riêng giờ/ngày đó, bấm lại (hoặc Esc) để bỏ chọn.
+  Ổ cứng và mạng theo app cần quyền Admin.
 - Màu chung cho vòng, thanh và %: xanh dương <50, xanh lá 50-64, vàng 65-74, cam 75-84, đỏ từ 85.
 - Kéo bằng chuột trái để di chuyển; lăn chuột để phóng to/thu nhỏ.
 - Chuột phải: Chi tiết…, Khoá vị trí, Hiện nền, Cỡ, Khởi động cùng Windows, Thoát.
@@ -47,6 +50,7 @@ Dòng lệnh
   CoreGlow.exe --sensors    in toàn bộ cảm biến (để sửa tên sensor trong src\Sensors.cs),
                             đồng thời lưu ra %APPDATA%\CoreGlow\sensors.txt
   CoreGlow.exe --selftest   chạy bộ kiểm tra logic
+  CoreGlow.exe --apps       đo các app trong 10 giây, ghi ra %APPDATA%\CoreGlow\apps.txt
   CoreGlow.exe --uninstall  gỡ app (Settings > Apps dùng lệnh này)
 
 Build từ mã nguồn
@@ -65,5 +69,6 @@ Build từ mã nguồn
   assets\  icon
 
 Dữ liệu: %APPDATA%\CoreGlow\config.json, coreglow.log và history\YYYY-MM.csv (lịch sử theo giờ,
-mỗi tháng một file, ghi mỗi phút).
+mỗi tháng một file, ghi mỗi phút). Theo app: history\apps-YYYY-MM.csv (mỗi giờ thêm các app nặng
+nhất về CPU, GPU, RAM, ổ cứng, mạng) và history\apps-now.csv (giờ đang chạy, ghi 5 phút một lần).
 Ghi công thư viện: xem NOTICE.txt

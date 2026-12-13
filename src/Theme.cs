@@ -145,6 +145,18 @@ namespace CoreGlow
             return v.ToString(v >= 100 ? "0" : "0.0", Inv).Replace('.', ',') + " MB/s";
         }
 
+        /// Amount of data: "850 KB", "4,2 MB", "312 MB", "1,2 GB", "35 GB", "1,4 TB".
+        public static string Bytes(double b)
+        {
+            const double K = 1024;
+            if (b < K * K) return Math.Round(Math.Max(0, b) / K).ToString(Inv) + " KB";
+            double v = b / (K * K);
+            string unit = " MB";
+            if (v >= 999.5) { v /= K; unit = " GB"; }
+            if (v >= 999.5) { v /= K; unit = " TB"; }
+            return v.ToString(v >= 9.95 ? "0" : "0.0", Inv).Replace('.', ',') + unit;
+        }
+
         public static double Clamp(double v) { return Math.Max(0, Math.Min(100, v)); }
     }
 }

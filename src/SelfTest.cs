@@ -20,6 +20,7 @@ namespace CoreGlow
             PowerModel();
             History();
             PeriodSplit();
+            Apps();
             Console.WriteLine(failures == 0 ? "selftest: all ok" : "selftest: " + failures + " FAILED");
             return failures == 0 ? 0 : 1;
         }
@@ -241,6 +242,99 @@ namespace CoreGlow
             Check(Periods.Trim(mk(new int[0])).Count == 24, "nothing used: full day");
             Check(Periods.Duration(90) == "2 phút" && Periods.Duration(3600) == "1 giờ" && Periods.Duration(5460) == "1 giờ 31 phút", "duration text");
             Check(BarChart.NiceMax(830) == 1000 && BarChart.NiceMax(2100) == 2500 && BarChart.NiceMax(0) == 1000, "axis max");
+        }
+
+        static Dictionary<string, AppStat> AppHour(double secs, params object[] apps)
+        {
+            var d = new Dictionary<string, AppStat>();
+            var total = new AppStat { Secs = secs };
+            for (int i = 0; i < apps.Length; i += 2)
+            {
+                var a = (AppStat)apps[i + 1];
+                d[(string)apps[i]] = a;
+                total.Merge(a);
+            }
+            total.Secs = secs;
+            d[AppUsage.Total] = total;
+            return d;
+        }
+
+        static void Apps()
+        {
+            // 16 threads, 1 h: Game 4.8 h of CPU = 30 %, Chrome 1.6 h = 10 %
+            var h = AppHour(3600,
+                "Game", new AppStat { Secs = 3600, Cpu = 17280, Gpu = 2880, Ram = 3 * 3600, RamMax = 3.5, DiskR = 5e8, NetR = 4e7, NetS = 1e6 },
+                "Chrome", new AppStat { Secs = 3600, Cpu = 5760, Gpu = 360, Ram = 2 * 3600, DiskW = 2e9, NetR = 9e8 },
+                "Tiny", new AppStat { Secs = 60, Cpu = 5 });
+            h[AppUsage.Total].Cpu += 2880;                   // processes that were not kept: 5 %
+            double total;
+            var cpu = AppUsage.Rank(h, AppMetric.Cpu, 16, out total);
+            Check(cpu.Count == 3 && cpu[0].Name == "Game" && Near(cpu[0].Value, 30) && Near(cpu[1].Value, 10) && Near(total, 45.0087, 0.001), "app cpu share");
+            var folded = AppUsage.Fold(cpu, total, 10);
+            Check(folded.Count == 4 && folded[3].Other && Near(folded[3].Value, 5, 0.01) && Near(folded[1].Fraction, 1.0 / 3, 1e-6), "app list + others");
+            var two = AppUsage.Fold(cpu, total, 2);
+            Check(two.Count == 2 && two[0].Name == "Game" && two[1].Other && Near(two[1].Value, 15.0087, 0.001), "app list folds to fit");
+            Check(AppUsage.Fold(cpu, total, 0).Count == 0 && AppUsage.Rank(null, AppMetric.Cpu, 16, out total).Count == 0, "app list empty");
+            var gpu = AppUsage.Rank(h, AppMetric.Gpu, 16, out total);
+            Check(Near(gpu[0].Value, 80) && Near(gpu[1].Value, 10), "app gpu share");
+            var table = AppUsage.Table(h, 16);
+            Check(table.Count == 3 && table[0].Name == "Chrome" && table[1].Name == "Game" && Near(table[1].Value[0], 30) &&
+                  Near(table[0].Value[3], 2e9) && Near(table[1].Fraction[0], 1) && Near(table[0].Fraction[0], 1.0 / 3, 1e-6) &&
+                  table[1].Fraction[3] == 0.25 && table[2].Value[1] == 0, "apps chart rows (Chrome leads on disk + network)");
+            Check(AppUsage.Table(null, 16).Count == 0, "apps chart empty");
+            var ram = AppUsage.Rank(h, AppMetric.Ram, 16, out total);
+            Check(Near(ram[0].Value, 3) && Near(total, 5), "app average ram");
+            var net = AppUsage.Rank(h, AppMetric.Net, 16, out total);
+            Check(net[0].Name == "Chrome" && Near(net[1].Value, 4.1e7), "app network bytes");
+
+            Check(AppUsage.Format(AppMetric.Cpu, 31.4) == "31%" && AppUsage.Format(AppMetric.Cpu, 4.46) == "4,5%" &&
+                  AppUsage.Format(AppMetric.Gpu, 0.01) == "<0,1%", "app percent text");
+            Check(AppUsage.Format(AppMetric.Ram, 2.14) == "2,1 GB" && AppUsage.Format(AppMetric.Ram, 0.5) == "512 MB", "app ram text");
+            Check(Fmt.Bytes(870400) == "850 KB" && Fmt.Bytes(4.4e6) == "4,2 MB" && Fmt.Bytes(3.27e8) == "312 MB" &&
+                  Fmt.Bytes(1.3e9) == "1,2 GB" && Fmt.Bytes(3.7e10) == "34 GB" && Fmt.Bytes(1.6e12) == "1,5 TB" && Fmt.Bytes(1.05e9) == "1001 MB" == false, "bytes text");
+            Check(AppUsage.CleanName(" Foo,\tBar \"x\"\r\n") == "Foo Bar x" && AppUsage.CleanName(null) == "" &&
+                  AppUsage.CleanName(new string('a', 80)).Length == 60, "app name cleaned");
+
+            int pid; string eng;
+            Check(AppUsage.ParseGpuInstance("pid_8516_luid_0x00000000_0x0000DEF0_phys_0_eng_2_engtype_VideoDecode", out pid, out eng) &&
+                  pid == 8516 && eng == "0x00000000_0x0000DEF0 videodecode", "gpu instance name");
+            Check(!AppUsage.ParseGpuInstance("_Total", out pid, out eng) && !AppUsage.ParseGpuInstance("pid_x_luid", out pid, out eng), "bad gpu instance name");
+
+            // keep 1 per metric: Game (cpu, gpu, ram, net? no: Chrome has more net), Chrome (disk, net); Tiny dropped
+            var kept = AppUsage.Compact(h, 1);
+            Check(kept.Count == 3 && kept.ContainsKey("Game") && kept.ContainsKey("Chrome") && kept.ContainsKey(AppUsage.Total), "compact hour");
+            kept["Game"].Cpu = 1;
+            Check(h["Game"].Cpu == 17280, "compact copies");
+
+            DateTime hour; string app; AppStat back;
+            var hdr = AppUsage.CsvHeader.Split(',');
+            var t0 = new DateTime(2026, 12, 13, 6, 0, 0);
+            Check(AppUsage.FromCsv(hdr, AppUsage.ToCsv(t0, "Game", h["Game"]), out hour, out app, out back) &&
+                  hour == t0 && app == "Game" && Near(back.Cpu, 17280) && Near(back.RamMax, 3.5) && Near(back.NetS, 1e6), "app csv round trip");
+            Check(!AppUsage.FromCsv(hdr, "garbage", out hour, out app, out back), "bad app csv line");
+
+            string dir = Path.Combine(Path.GetTempPath(), "coreglow_selftest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new AppStore(dir, false, null);
+                var now = DateTime.Now;
+                var thisHour = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0);
+                var before = thisHour.AddHours(-1);
+                store.Add(before.AddMinutes(10), AppHour(10, "Game", new AppStat { Secs = 10, Cpu = 40 }));
+                store.Add(before.AddMinutes(20), AppHour(10, "Game", new AppStat { Secs = 10, Cpu = 20 }));
+                store.Add(thisHour.AddMinutes(1), AppHour(10, "Chrome", new AppStat { Secs = 10, Cpu = 8 }));
+                var r1 = store.Range(before, thisHour.AddHours(1));
+                Check(Near(r1["Game"].Cpu, 60) && Near(r1["Chrome"].Cpu, 8) && Near(r1[AppUsage.Total].Secs, 30), "app store range");
+                Check(store.Range(thisHour, thisHour.AddHours(1)).ContainsKey("Game") == false, "app store range by hour");
+                store.Flush();
+                store.Flush();
+                var again = new AppStore(dir, false, null);
+                var r2 = again.Range(before, thisHour.AddHours(1));
+                Check(Near(r2["Game"].Cpu, 60) && Near(r2["Chrome"].Cpu, 8) && Near(r2[AppUsage.Total].Secs, 30), "app store saved");
+                again.Add(thisHour.AddMinutes(30), AppHour(10, "Chrome", new AppStat { Secs = 10, Cpu = 2 }));
+                Check(Near(again.Range(thisHour, thisHour.AddHours(1))["Chrome"].Cpu, 10), "app store adds to a saved hour");
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
         }
 
         static void ConfigRoundTrip()

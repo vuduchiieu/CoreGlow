@@ -44,6 +44,7 @@ namespace CoreGlow
         readonly SensorReader reader;
         readonly PingMonitor ping;
         readonly Recorder recorder;
+        readonly AppStore apps;
         DetailWindow detail;
         readonly Config cfg;
         readonly string forcedTheme;
@@ -69,11 +70,12 @@ namespace CoreGlow
         readonly Dictionary<string, ImageBrush> ringBrushes = new Dictionary<string, ImageBrush>();
         readonly Dictionary<string, ResourceDictionary> menuStyles = new Dictionary<string, ResourceDictionary>();
 
-        public WidgetWindow(SensorReader reader, PingMonitor ping, Recorder recorder, Config cfg, string forcedTheme, bool admin, bool demo)
+        public WidgetWindow(SensorReader reader, PingMonitor ping, Recorder recorder, AppStore apps, Config cfg, string forcedTheme, bool admin, bool demo)
         {
             this.reader = reader;
             this.ping = ping;
             this.recorder = recorder;
+            this.apps = apps;
             this.cfg = cfg;
             this.forcedTheme = forcedTheme;
             this.admin = admin;
@@ -152,7 +154,7 @@ namespace CoreGlow
         {
             if (detail == null)
             {
-                detail = new DetailWindow(recorder, forcedTheme);
+                detail = new DetailWindow(recorder, apps, forcedTheme);
                 detail.Closed += (s, e) => detail = null;
                 detail.Show();
             }

@@ -7,6 +7,7 @@
 //   CoreGlow.exe --selftest  run the built-in logic tests, then exit
 //   --theme light|dark       force a theme (testing)
 //   --detail                 also open the "Chi tiết" window (testing)
+//   CoreGlow.exe --apps      measure apps for 10 s into %APPDATA%\CoreGlow\apps.txt (testing)
 
 using System;
 using System.Collections.Generic;
@@ -83,18 +84,27 @@ namespace CoreGlow
                 return rc;
             }
 
+            if (opts.Contains("--apps"))
+            {
+                if (!Win.IsAdmin() && !opts.Contains("--elevated") && Win.RelaunchElevated("--apps"))
+                    return 0;
+                return AppDump.Run();
+            }
+
             if (opts.Contains("--snapshot"))                // --snapshot <folder>: PNGs of the detail window, demo data
             {
                 string dir = args.SkipWhile(a => a.ToLowerInvariant() != "--snapshot").Skip(1).FirstOrDefault() ?? ".";
                 Directory.CreateDirectory(dir);
                 var rec = new Recorder(Path.Combine(dir, "history"), new PingMonitor(true), true);
+                var store = new AppStore(Path.Combine(dir, "history"), true, rec);
                 foreach (var theme in new[] { "dark", "light" })
                 {
-                    DetailWindow.SaveSnapshot(rec, theme, Period.Day, -1, Path.Combine(dir, "detail_day_" + theme + ".png"));
-                    DetailWindow.SaveSnapshot(rec, theme, Period.Month, 3, Path.Combine(dir, "detail_month_" + theme + ".png"));
+                    DetailWindow.SaveSnapshot(rec, store, theme, Period.Day, -1, 2, Path.Combine(dir, "detail_day_" + theme + ".png"));
+                    DetailWindow.SaveSnapshot(rec, store, theme, Period.Month, 3, -1, Path.Combine(dir, "detail_month_" + theme + ".png"));
                 }
-                DetailWindow.SaveSnapshot(rec, "dark", Period.Year, 4, Path.Combine(dir, "detail_year_dark.png"));
-                DetailWindow.SaveSnapshot(rec, "light", Period.Week, 2, Path.Combine(dir, "detail_week_light.png"));
+                DetailWindow.SaveSnapshot(rec, store, "dark", Period.Year, 4, -1, Path.Combine(dir, "detail_year_dark.png"));
+                DetailWindow.SaveSnapshot(rec, store, "light", Period.Week, 2, 4, Path.Combine(dir, "detail_week_light.png"));
+                DetailWindow.SaveSnapshot(rec, store, "dark", Period.Week, -1, -1, Path.Combine(dir, "detail_week_dark.png"));
                 return 0;
             }
 
@@ -134,8 +144,11 @@ namespace CoreGlow
             var ping = new PingMonitor(demo);
             var recorder = new Recorder(Path.Combine(DataDir, "history"), ping, demo);
             reader.OnSample = recorder.Add;
+            var apps = new AppStore(Path.Combine(DataDir, "history"), demo, demo ? recorder : null);
+            var appMonitor = demo ? null : new AppMonitor(apps);
             ping.Start();
             reader.Start();
+            if (appMonitor != null) appMonitor.Start();
             int exitCode = 0;
             try
             {
@@ -149,13 +162,15 @@ namespace CoreGlow
                     Log.Error("UI exception", e.Exception);
                     e.Handled = true;                   // never crash on a paint/menu error
                 };
-                var window = new WidgetWindow(reader, ping, recorder, cfg, forcedTheme, admin, demo);
+                var window = new WidgetWindow(reader, ping, recorder, apps, cfg, forcedTheme, admin, demo);
                 exitCode = app.Run(window);
             }
             finally
             {
                 reader.Stop();
                 ping.Stop();
+                if (appMonitor != null) appMonitor.Stop();
+                apps.Flush();
                 recorder.Flush();
                 cfg.Save();
                 Release(mutex);

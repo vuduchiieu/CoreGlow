@@ -137,6 +137,7 @@ namespace CoreGlow
         static readonly FontFamily Display = new FontFamily("Segoe UI Variable Display, Segoe UI");
 
         readonly Recorder recorder;
+        readonly AppStore apps;
         readonly string forcedTheme;
         readonly DispatcherTimer timer;
         Theme t;
@@ -152,6 +153,13 @@ namespace CoreGlow
         readonly TextBlock chartTitle = new TextBlock();
         readonly Grid partsTable = new Grid(), statsTable = new Grid();
         readonly List<Border> panels = new List<Border>();
+        readonly AppList appList = new AppList();
+        readonly TextBlock appsScope = new TextBlock();
+        Border clearSel;
+        List<Bucket> shown = new List<Bucket>();
+        DateTime? selStart;                                    // chart column picked for the app list
+        DateTime selEnd;
+        string selTitle;
 
         // Window colours (the card theme's colours plus a page background).
         Color Page { get { return t.Name == "light" ? C("#eef1f6") : C("#0f1118"); } }
@@ -160,12 +168,13 @@ namespace CoreGlow
         Color Hover { get { return t.MenuHover; } }
         Color Accent { get { return t.Level("cool"); } }
 
-        public DetailWindow(Recorder recorder, string forcedTheme)
+        public DetailWindow(Recorder recorder, AppStore apps, string forcedTheme)
         {
             this.recorder = recorder;
+            this.apps = apps;
             this.forcedTheme = forcedTheme;
             Title = "CoreGlow – Chi tiết";
-            Width = 880; MinWidth = 700; MinHeight = 700;
+            Width = Math.Max(1000, Math.Min(1220, SystemParameters.WorkArea.Width - 40)); MinWidth = 1000; MinHeight = 700;
             Height = Math.Max(MinHeight, Math.Min(860, SystemParameters.WorkArea.Height - 40));
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
@@ -191,7 +200,7 @@ namespace CoreGlow
             Closed += (s, e) => timer.Stop();
             KeyDown += (s, e) =>
             {
-                if (e.Key == Key.Escape) Close();
+                if (e.Key == Key.Escape) { if (selStart.HasValue) Select(-1); else Close(); }
                 else if (e.Key == Key.Left) Go(-1);
                 else if (e.Key == Key.Right) Go(1);
             };
@@ -199,13 +208,14 @@ namespace CoreGlow
         }
 
         /// --snapshot: draw the window into a PNG without showing anything on screen (testing).
-        public static void SaveSnapshot(Recorder rec, string theme, Period p, int hover, string file)
+        public static void SaveSnapshot(Recorder rec, AppStore apps, string theme, Period p, int hover, int select, string file)
         {
-            var w = new DetailWindow(rec, theme);
+            var w = new DetailWindow(rec, apps, theme);
             w.timer.Stop();
             w.period = p;
             w.start = Periods.StartOf(p, DateTime.Now);
             w.Refresh();
+            if (select >= 0) w.Select(select);
             w.chart.SetHoverForTest(hover);
             var content = (FrameworkElement)w.Content;
             w.Content = null;
@@ -231,6 +241,9 @@ namespace CoreGlow
             root.Margin = new Thickness(20, 16, 20, 20);
             foreach (var h in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
                 root.RowDefinitions.Add(new RowDefinition { Height = h });
+            root.ColumnDefinitions.Add(new ColumnDefinition());
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340) });
             Content = root;
 
             // toolbar: period tabs | < name > | now
@@ -243,7 +256,7 @@ namespace CoreGlow
             DockPanel.SetDock(tabs, Dock.Left);
             bar.Children.Add(tabs);
             var nav = new StackPanel { Orientation = Orientation.Horizontal };
-            nowBtn = Pill("Hiện tại", () => { start = Periods.StartOf(period, DateTime.Now); Refresh(); });
+            nowBtn = Pill("Hiện tại", () => { start = Periods.StartOf(period, DateTime.Now); selStart = null; Refresh(); });
             nowBtn.Margin = new Thickness(0, 0, 12, 0);
             prevBtn = Pill("", () => Go(-1));
             nextBtn = Pill("", () => Go(1));
@@ -265,6 +278,7 @@ namespace CoreGlow
             nav.Children.Add(nextBtn);
             DockPanel.SetDock(nav, Dock.Right);
             bar.Children.Add(nav);
+            Grid.SetColumnSpan(bar, 3);
             root.Children.Add(bar);
 
             // summary tiles
@@ -274,6 +288,7 @@ namespace CoreGlow
             }
             tiles.Margin = new Thickness(0, 0, 0, 12);
             Grid.SetRow(tiles, 1);
+            Grid.SetColumnSpan(tiles, 3);
             root.Children.Add(tiles);
 
             // one chart: per column electricity cost + CPU / GPU load (bars), CPU / GPU temperature (lines)
@@ -300,6 +315,68 @@ namespace CoreGlow
             bottom.Children.Add(right);
             Grid.SetRow(bottom, 3);
             root.Children.Add(bottom);
+
+            // apps: the heaviest programs of the period (or of the picked chart column)
+            var appsBox = new DockPanel();
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = false };
+            var appsTitle = new TextBlock { Text = "Ứng dụng", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(appsTitle, Dock.Left);
+            head.Children.Add(appsTitle);
+            var scope = new StackPanel { Orientation = Orientation.Horizontal };
+            appsScope.FontSize = 12;
+            appsScope.VerticalAlignment = VerticalAlignment.Center;
+            clearSel = Pill("\uE711", () => Select(-1));
+            clearSel.Padding = new Thickness(6, 4, 6, 4);
+            clearSel.Margin = new Thickness(4, 0, 0, 0);
+            ((TextBlock)clearSel.Child).FontFamily = new FontFamily("Segoe MDL2 Assets");
+            ((TextBlock)clearSel.Child).FontSize = 9;
+            scope.Children.Add(appsScope);
+            scope.Children.Add(clearSel);
+            DockPanel.SetDock(scope, Dock.Right);
+            head.Children.Add(scope);
+            DockPanel.SetDock(head, Dock.Top);
+            appsBox.Children.Add(head);
+            appsBox.Children.Add(appList);
+            var appsPanel = PanelOf(appsBox);
+            Grid.SetRow(appsPanel, 2);
+            Grid.SetRowSpan(appsPanel, 2);
+            Grid.SetColumn(appsPanel, 2);
+            root.Children.Add(appsPanel);
+            chart.ColumnClick = i => Select(i == chart.Selected ? -1 : i);
+        }
+
+        /// Pick a chart column for the app list (-1 = the whole period).
+        void Select(int i)
+        {
+            if (i < 0 || i >= shown.Count) selStart = null;
+            else
+            {
+                selStart = shown[i].Start;
+                selEnd = shown[i].End;
+                selTitle = shown[i].Title;
+            }
+            chart.SetSelected(selStart.HasValue ? i : -1);
+            FillApps();
+        }
+
+        void FillApps()
+        {
+            var end = Periods.Next(period, start, 1);
+            var data = apps == null ? null : apps.Range(selStart ?? start, selStart.HasValue ? selEnd : end);
+            var colors = ((AppMetric[])Enum.GetValues(typeof(AppMetric))).Select(m => chart.MetricColor(m)).ToArray();
+            appList.Show(AppUsage.Table(data, Environment.ProcessorCount), colors);
+            appsScope.Text = selStart.HasValue ? selTitle : "";
+            appsScope.Foreground = new SolidColorBrush(t.Muted);
+            clearSel.Visibility = selStart.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            ((TextBlock)clearSel.Child).Foreground = new SolidColorBrush(t.Muted);
+        }
+
+        void StylePill(Border b, bool sel)
+        {
+            b.Tag = sel ? "on" : null;
+            b.Background = sel ? new SolidColorBrush(Accent) : Brushes.Transparent;
+            ((TextBlock)b.Child).Foreground = new SolidColorBrush(sel ? (t.Name == "light" ? Colors.White : C("#0b1020")) : t.Label);
+            ((TextBlock)b.Child).FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal;
         }
 
         Border PanelOf(UIElement child)
@@ -330,6 +407,7 @@ namespace CoreGlow
             var focus = period == p ? DateTime.Now : (start <= DateTime.Now && DateTime.Now < Periods.Next(period, start, 1) ? DateTime.Now : start);
             period = p;
             start = Periods.StartOf(p, focus);
+            selStart = null;
             Refresh();
         }
 
@@ -338,6 +416,7 @@ namespace CoreGlow
             var s = Periods.Next(period, start, step);
             if (s > DateTime.Now) return;
             start = s;
+            selStart = null;
             Refresh();
         }
 
@@ -355,6 +434,7 @@ namespace CoreGlow
                 p.BorderBrush = new SolidColorBrush(PanelBorder);
             }
             chart.SetTheme(t, Panel);
+            appList.SetTheme(t);
             var h = new WindowInteropHelper(this).Handle;
             if (h != IntPtr.Zero) Win.DarkTitleBar(h, !light);
         }
@@ -370,14 +450,7 @@ namespace CoreGlow
             foreach (var h in hours) total.Merge(h);
 
             for (int i = 0; i < tabs.Children.Count; i++)
-            {
-                var b = (Border)tabs.Children[i];
-                bool sel = i == (int)period;
-                b.Tag = sel ? "on" : null;
-                b.Background = sel ? new SolidColorBrush(Accent) : Brushes.Transparent;
-                ((TextBlock)b.Child).Foreground = new SolidColorBrush(sel ? (t.Name == "light" ? Colors.White : C("#0b1020")) : t.Label);
-                ((TextBlock)b.Child).FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal;
-            }
+                StylePill((Border)tabs.Children[i], i == (int)period);
             periodName.Text = Periods.Name(period, start);
             bool isNow = start <= DateTime.Now && DateTime.Now < end;
             SetEnabled(nextBtn, end <= DateTime.Now);
@@ -386,10 +459,14 @@ namespace CoreGlow
             FillTiles(total, isNow);
             string word = Periods.BucketWord(period);
             chartTitle.Text = "Điện, tải và nhiệt độ CPU/GPU theo " + word;
-            var shown = period == Period.Day || period == Period.Month ? Periods.Trim(buckets) : buckets;
+            shown = period == Period.Day || period == Period.Month ? Periods.Trim(buckets) : buckets;
             chart.Show(shown, period, isNow ? DateTime.Now : (DateTime?)null);
+            int sel = selStart.HasValue ? shown.FindIndex(b => b.Start == selStart.Value) : -1;
+            if (sel < 0) selStart = null;
+            chart.SetSelected(sel);
             FillParts(total);
             FillStats(total);
+            FillApps();
         }
 
         void SetEnabled(Border b, bool on)
@@ -536,18 +613,46 @@ namespace CoreGlow
         DateTime? now;
         Theme t;
         Color panel;
-        int hover = -1;
+        int hover = -1, selected = -1;
+        public Action<int> ColumnClick;                          // column index, -1 = outside the columns
 
         bool Light { get { return t.Name == "light"; } }
         Color PowerColor { get { return C(Light ? "#f2a600" : "#d28e05"); } }
         Color CpuColor { get { return C(Light ? "#257de0" : "#338ced"); } }
         Color GpuColor { get { return C(Light ? "#008a17" : "#0aac23"); } }
 
+        /// App list bars: CPU / GPU keep their chart colours; RAM violet, disk orange, network aqua.
+        public Color MetricColor(AppMetric m)
+        {
+            switch (m)
+            {
+                case AppMetric.Cpu: return CpuColor;
+                case AppMetric.Gpu: return GpuColor;
+                case AppMetric.Ram: return C(Light ? "#6a4ce2" : "#9887ef");
+                case AppMetric.Disk: return C(Light ? "#f47230" : "#e76624");
+                default: return C(Light ? "#00b894" : "#00a888");
+            }
+        }
+
+        public int Selected { get { return selected; } }
+
+        public void SetSelected(int i)
+        {
+            if (i == selected) return;
+            selected = i;
+            InvalidateVisual();
+        }
+
         public BarChart()
         {
             MinHeight = 220;
             MouseMove += (s, e) => SetHover(HitTest(e.GetPosition(this)));
             MouseLeave += (s, e) => SetHover(-1);
+            MouseLeftButtonUp += (s, e) =>
+            {
+                var cb = ColumnClick;
+                if (cb != null) cb(HitTest(e.GetPosition(this)));
+            };
         }
 
         public void SetTheme(Theme theme, Color panelColor) { t = theme; panel = panelColor; InvalidateVisual(); }
@@ -564,6 +669,7 @@ namespace CoreGlow
         {
             if (i == hover) return;
             hover = i;
+            Cursor = i >= 0 ? Cursors.Hand : null;
             InvalidateVisual();
         }
 
@@ -628,9 +734,13 @@ namespace CoreGlow
             double slot = Slot;
             double gap = slot >= 24 ? 2 : 1;
             double bw = Math.Max(2, Math.Min(26, (slot * 0.8 - 2 * gap) / 3));
-            if (hover >= 0)
+            if (selected >= 0 && selected < buckets.Count)
+                dc.DrawRectangle(new SolidColorBrush(Theme.WithAlpha(t.Track, (byte)Math.Min(255, t.Track.A * 2))), null,
+                    new Rect(plot.Left + slot * selected, plot.Top, slot, plot.Height));
+            if (hover >= 0 && hover != selected)
                 dc.DrawRectangle(new SolidColorBrush(Theme.WithAlpha(t.Track, (byte)Math.Min(255, t.Track.A * 3 / 2))), null,
                     new Rect(plot.Left + slot * hover, plot.Top, slot, plot.Height));
+            int focus = hover >= 0 ? hover : selected;
 
             int every = ChartAxis.Every(period, slot, Text("00", 11, muted, Face, ppd).Width + 10);
             for (int i = 0; i < buckets.Count; i++)
@@ -638,7 +748,7 @@ namespace CoreGlow
                 var b = buckets[i];
                 double cx = plot.Left + slot * (i + 0.5);
                 double x0 = cx - (3 * bw + 2 * gap) / 2;
-                byte alpha = (byte)(hover >= 0 && hover != i ? 90 : 255);
+                byte alpha = (byte)(focus >= 0 && focus != i ? 90 : 255);
                 if (b.Total.Secs > 0)
                 {
                     Bar(dc, x0, bw, plot, b.Total.Cost / max, PowerColor, alpha);
@@ -646,9 +756,10 @@ namespace CoreGlow
                     Bar(dc, x0 + 2 * (bw + gap), bw, plot, (b.Total.GpuLoad.Avg ?? 0) / 100, GpuColor, alpha);
                 }
                 bool current = now.HasValue && now.Value >= b.Start && now.Value < b.End;
-                if (ChartAxis.ShowLabel(i, buckets.Count, every) || current || i == hover)
+                bool picked = i == hover || i == selected;
+                if (ChartAxis.ShowLabel(i, buckets.Count, every) || current || picked)
                 {
-                    var lb = Text(b.Label, 11, current || i == hover ? label : muted, current ? Bold : Face, ppd);
+                    var lb = Text(b.Label, 11, current || picked ? label : muted, current || i == selected ? Bold : Face, ppd);
                     dc.DrawText(lb, new Point(cx - lb.Width / 2, plot.Bottom + 5));
                 }
             }
@@ -815,4 +926,91 @@ namespace CoreGlow
         }
     }
 
+}
+
+namespace CoreGlow
+{
+    // Apps chart: one row per app (heaviest overall first), five columns CPU / GPU / RAM / disk /
+    // network, each cell = value + thin bar relative to the heaviest app of that column.
+    public class AppList : FrameworkElement
+    {
+        const double HeadH = 26, RowH = 50, BarH = 4, Gutter = 8;
+        static readonly string[] Heads = { "CPU", "GPU", "RAM", "Ổ cứng", "Mạng" };
+        static readonly Typeface Face = new Typeface(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        static readonly Typeface Bold = new Typeface(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+
+        List<AppTableRow> rows = new List<AppTableRow>();
+        Color[] colors = new Color[5];
+        Theme t;
+
+        public AppList()
+        {
+            MinHeight = 120;
+            ClipToBounds = true;
+        }
+
+        public void SetTheme(Theme theme) { t = theme; InvalidateVisual(); }
+
+        public void Show(List<AppTableRow> r, Color[] c)
+        {
+            rows = r;
+            colors = c;
+            InvalidateVisual();
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            if (t == null) return;
+            double ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            double w = ActualWidth;
+            var label = new SolidColorBrush(t.Label);
+            var muted = new SolidColorBrush(t.Muted);
+            var track = new SolidColorBrush(t.Track);
+            double cell = (w - Gutter * (Heads.Length - 1)) / Heads.Length;
+            Func<int, double> cx = k => k * (cell + Gutter);
+
+            // column heads: colour swatch + name (the legend)
+            for (int k = 0; k < Heads.Length; k++)
+            {
+                var ft = Text(Heads[k], 11.5, label, Bold, ppd, cell - 12);
+                dc.DrawRoundedRectangle(new SolidColorBrush(colors[k]), null, new Rect(cx(k), ft.Height / 2 - 4, 8, 8), 2, 2);
+                dc.DrawText(ft, new Point(cx(k) + 12, 0));
+            }
+            dc.DrawLine(new Pen(track, 1), new Point(0, HeadH - 6.5), new Point(w, HeadH - 6.5));
+            if (rows.Count == 0)
+            {
+                dc.DrawText(Text("—", 13, muted, Face, ppd, w), new Point(0, HeadH));
+                return;
+            }
+
+            int fit = Math.Max(1, (int)((ActualHeight - HeadH + 8) / RowH));
+            for (int i = 0; i < Math.Min(fit, rows.Count); i++)
+            {
+                var r = rows[i];
+                double y = HeadH + i * RowH;
+                dc.DrawText(Text(r.Name, 13, label, Face, ppd, w), new Point(0, y));
+                for (int k = 0; k < Heads.Length; k++)
+                {
+                    double x = cx(k);
+                    bool zero = r.Value[k] <= 0;
+                    var v = Text(zero ? "–" : AppUsage.Format((AppMetric)k, r.Value[k]), 11.5, zero ? muted : label, Face, ppd, cell);
+                    dc.DrawText(v, new Point(x, y + 19));
+                    double by = y + 36;
+                    dc.DrawRoundedRectangle(track, null, new Rect(x, by, cell, BarH), BarH / 2, BarH / 2);
+                    if (!zero)
+                        dc.DrawRoundedRectangle(new SolidColorBrush(colors[k]), null,
+                            new Rect(x, by, Math.Min(cell, Math.Max(BarH, cell * r.Fraction[k])), BarH), BarH / 2, BarH / 2);
+                }
+            }
+        }
+
+        static FormattedText Text(string s, double size, Brush b, Typeface f, double ppd, double maxW)
+        {
+            var ft = new FormattedText(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, f, size, b, ppd);
+            ft.MaxTextWidth = Math.Max(1, maxW);
+            ft.MaxLineCount = 1;
+            ft.Trimming = TextTrimming.CharacterEllipsis;
+            return ft;
+        }
+    }
 }
