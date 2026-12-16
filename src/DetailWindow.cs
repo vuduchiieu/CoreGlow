@@ -130,7 +130,7 @@ namespace CoreGlow
         }
     }
 
-    // Right click > "Chi tiết…": electricity and usage by day / week / month / year.
+    // Right click > "Chi tiết…": usage by day / week / month / year.
     public class DetailWindow : Window
     {
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -151,7 +151,9 @@ namespace CoreGlow
         readonly Grid tiles = new Grid();
         readonly BarChart chart = new BarChart();
         readonly TextBlock chartTitle = new TextBlock();
-        readonly Grid partsTable = new Grid(), statsTable = new Grid();
+        readonly StatTile[] statTiles = { new StatTile(), new StatTile(), new StatTile(), new StatTile() };
+        readonly MeterList meterList = new MeterList();
+        readonly Border tabsTrack = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(3) };
         readonly List<Border> panels = new List<Border>();
         readonly AppList appList = new AppList();
         readonly TextBlock appsScope = new TextBlock();
@@ -243,7 +245,7 @@ namespace CoreGlow
                 root.RowDefinitions.Add(new RowDefinition { Height = h });
             root.ColumnDefinitions.Add(new ColumnDefinition());
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(380) });
             Content = root;
 
             // toolbar: period tabs | < name > | now
@@ -251,10 +253,14 @@ namespace CoreGlow
             foreach (var p in new[] { Period.Day, Period.Week, Period.Month, Period.Year })
             {
                 var pp = p;
-                tabs.Children.Add(Pill(new[] { "Ngày", "Tuần", "Tháng", "Năm" }[(int)p], () => SetPeriod(pp)));
+                var pill = Pill(new[] { "Ngày", "Tuần", "Tháng", "Năm" }[(int)p], () => SetPeriod(pp));
+                pill.Margin = new Thickness(0);
+                pill.Padding = new Thickness(16, 5, 16, 6);
+                tabs.Children.Add(pill);
             }
-            DockPanel.SetDock(tabs, Dock.Left);
-            bar.Children.Add(tabs);
+            tabsTrack.Child = tabs;
+            DockPanel.SetDock(tabsTrack, Dock.Left);
+            bar.Children.Add(tabsTrack);
             var nav = new StackPanel { Orientation = Orientation.Horizontal };
             nowBtn = Pill("Hiện tại", () => { start = Periods.StartOf(period, DateTime.Now); selStart = null; Refresh(); });
             nowBtn.Margin = new Thickness(0, 0, 12, 0);
@@ -285,13 +291,18 @@ namespace CoreGlow
             for (int i = 0; i < 4; i++)
             {
                 tiles.ColumnDefinitions.Add(new ColumnDefinition());
+                var p = PanelOf(statTiles[i]);
+                p.Padding = new Thickness(16, 12, 16, 12);
+                p.Margin = new Thickness(i == 0 ? 0 : 6, 0, i == 3 ? 0 : 6, 0);
+                Grid.SetColumn(p, i);
+                tiles.Children.Add(p);
             }
             tiles.Margin = new Thickness(0, 0, 0, 12);
             Grid.SetRow(tiles, 1);
             Grid.SetColumnSpan(tiles, 3);
             root.Children.Add(tiles);
 
-            // one chart: per column electricity cost + CPU / GPU load (bars), CPU / GPU temperature (lines)
+            // one chart: per column CPU / GPU load (bars), CPU / GPU temperature (lines)
             var chartBox = new DockPanel();
             chartTitle.FontWeight = FontWeights.SemiBold;
             chartTitle.Margin = new Thickness(0, 0, 0, 6);
@@ -303,16 +314,9 @@ namespace CoreGlow
             Grid.SetRow(chartPanel, 2);
             root.Children.Add(chartPanel);
 
-            // tables
-            var bottom = new Grid();
-            bottom.ColumnDefinitions.Add(new ColumnDefinition());
-            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-            bottom.ColumnDefinitions.Add(new ColumnDefinition());
-            var left = PanelOf(partsTable);
-            var right = PanelOf(statsTable);
-            Grid.SetColumn(right, 2);
-            bottom.Children.Add(left);
-            bottom.Children.Add(right);
+            // temperatures, memory, disk: average bar + highest tick
+            var bottom = PanelOf(Titled("Nhiệt độ, bộ nhớ, ổ đĩa", meterList));
+            bottom.Padding = new Thickness(16, 12, 16, 14);
             Grid.SetRow(bottom, 3);
             root.Children.Add(bottom);
 
@@ -371,12 +375,23 @@ namespace CoreGlow
             ((TextBlock)clearSel.Child).Foreground = new SolidColorBrush(t.Muted);
         }
 
+        // Period switch: a segmented control, the picked segment raised in the panel colour.
         void StylePill(Border b, bool sel)
         {
             b.Tag = sel ? "on" : null;
-            b.Background = sel ? new SolidColorBrush(Accent) : Brushes.Transparent;
-            ((TextBlock)b.Child).Foreground = new SolidColorBrush(sel ? (t.Name == "light" ? Colors.White : C("#0b1020")) : t.Label);
+            b.Background = sel ? new SolidColorBrush(t.Name == "light" ? Colors.White : C("#2a2f42")) : Brushes.Transparent;
+            ((TextBlock)b.Child).Foreground = new SolidColorBrush(sel ? t.Label : t.Muted);
             ((TextBlock)b.Child).FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        static DockPanel Titled(string title, UIElement body)
+        {
+            var d = new DockPanel();
+            var head = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) };
+            DockPanel.SetDock(head, Dock.Top);
+            d.Children.Add(head);
+            d.Children.Add(body);
+            return d;
         }
 
         Border PanelOf(UIElement child)
@@ -435,6 +450,9 @@ namespace CoreGlow
             }
             chart.SetTheme(t, Panel);
             appList.SetTheme(t);
+            foreach (var s in statTiles) s.SetTheme(t);
+            meterList.SetTheme(t);
+            tabsTrack.Background = new SolidColorBrush(t.Name == "light" ? C("#e2e6ee") : C("#161925"));
             var h = new WindowInteropHelper(this).Handle;
             if (h != IntPtr.Zero) Win.DarkTitleBar(h, !light);
         }
@@ -456,15 +474,19 @@ namespace CoreGlow
             SetEnabled(nextBtn, end <= DateTime.Now);
             SetEnabled(nowBtn, !isNow);
 
-            FillTiles(total, isNow);
+            var prevStart = Periods.Next(period, start, -1);
+            var prevEnd = isNow ? prevStart + (DateTime.Now - start) : start;
+            var prev = new HourRec();
+            foreach (var h in recorder.Range(prevStart, prevEnd)) prev.Merge(h);
+            int nowIdx = isNow ? buckets.FindIndex(b => DateTime.Now >= b.Start && DateTime.Now < b.End) : -1;
+            FillTiles(total, prev, buckets, nowIdx);
             string word = Periods.BucketWord(period);
-            chartTitle.Text = "Điện, tải và nhiệt độ CPU/GPU theo " + word;
+            chartTitle.Text = "Tải và nhiệt độ CPU/GPU theo " + word;
             shown = period == Period.Day || period == Period.Month ? Periods.Trim(buckets) : buckets;
             chart.Show(shown, period, isNow ? DateTime.Now : (DateTime?)null);
             int sel = selStart.HasValue ? shown.FindIndex(b => b.Start == selStart.Value) : -1;
             if (sel < 0) selStart = null;
             chart.SetSelected(sel);
-            FillParts(total);
             FillStats(total);
             FillApps();
         }
@@ -477,113 +499,64 @@ namespace CoreGlow
             ((TextBlock)b.Child).Foreground = new SolidColorBrush(t.Label);
         }
 
-        void FillTiles(HourRec total, bool isNow)
-        {
-            tiles.Children.Clear();
-            var live = recorder.Last;
-            Tile(0, "Tiền điện", FmtMoney.Vnd(total.Cost), "");
-            Tile(1, "Điện năng", FmtMoney.Energy(total.Wh), "");
-            Tile(2, "Thời gian bật", total.Secs > 0 ? Periods.Duration(total.Secs) : "—", "");
-            string avg = total.AvgW.HasValue ? "TB " + W(total.AvgW.Value) + " · cao nhất " + W(total.MaxW) : "";
-            if (isNow && live != null) Tile(3, "Đang dùng", W(live.Wall), avg);
-            else Tile(3, "Công suất TB", total.AvgW.HasValue ? W(total.AvgW.Value) : "—", total.AvgW.HasValue ? "cao nhất " + W(total.MaxW) : "");
-        }
+        static readonly string[] PrevWords = { "hôm qua", "tuần trước", "tháng trước", "năm trước" };
 
-        void Tile(int col, string label, string value, string sub)
+        void FillTiles(HourRec total, HourRec prev, List<Bucket> buckets, int nowIdx)
         {
-            var s = new StackPanel();
-            s.Children.Add(new TextBlock { Text = label, Foreground = new SolidColorBrush(t.Muted), FontSize = 12 });
-            s.Children.Add(new TextBlock
+            Func<double?, double?, double?> change = (cur, before) =>
+                cur.HasValue && before.HasValue && before.Value > 0 ? (double?)(100 * (cur.Value - before.Value) / before.Value) : null;
+            Func<double?, string> pct = v => v.HasValue ? Math.Round(v.Value).ToString(Inv) + "%" : "—";
+            Action<StatTile, string, string, string, Color, Func<Bucket, double>> set = (tile, label, value, sub, accent, spark) =>
             {
-                Text = value, FontFamily = Display, FontSize = 24, FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(t.Label), Margin = new Thickness(0, 2, 0, 0),
-            });
-            if (sub != "")
-                s.Children.Add(new TextBlock { Text = sub, Foreground = new SolidColorBrush(t.Muted), FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis });
-            var p = PanelOf(s);
-            p.Background = new SolidColorBrush(Panel);
-            p.BorderBrush = new SolidColorBrush(PanelBorder);
-            p.Margin = new Thickness(col == 0 ? 0 : 6, 0, col == 3 ? 0 : 6, 0);
-            panels.Remove(p);                                    // rebuilt on every refresh
-            Grid.SetColumn(p, col);
-            tiles.Children.Add(p);
-        }
-
-        void FillParts(HourRec total)
-        {
-            var rows = new List<string[]>
-            {
-                new[] { "Phần", "Điện năng", "Tiền", "%" },
+                tile.Label = label;
+                tile.Value = value;
+                tile.Sub = sub;
+                tile.Accent = accent;
+                tile.DeltaWord = PrevWords[(int)period];
+                tile.Delta = null;
+                tile.UpIsBad = null;
+                tile.Spark = buckets.Select(spark).ToArray();
+                tile.SparkNow = nowIdx;
+                tile.InvalidateVisual();
             };
-            Action<string, double> add = (name, wh) => rows.Add(new[]
-            {
-                name, FmtMoney.Energy(wh), FmtMoney.Vnd(Power.Cost(wh)),
-                total.Wh > 0 ? Math.Round(100 * wh / total.Wh).ToString(Inv) + "%" : "—",
-            });
-            add("CPU", total.WhCpu);
-            add("Card màn hình", total.WhGpu);
-            add("Main, RAM, SSD, quạt, nguồn", total.WhRest);
-            add("Màn hình", total.WhMon);
-            Table(partsTable, "Điện năng theo phần", rows, new[] { 2.2, 1, 1, 0.6 });
+
+            set(statTiles[0], "Thời gian bật", total.Secs > 0 ? Periods.Duration(total.Secs) : "—", "", Accent, b => b.Total.Secs);
+            statTiles[0].Delta = change(total.Secs, prev.Secs);
+
+            set(statTiles[1], "CPU", pct(total.CpuLoad.Avg), total.CpuLoad.Peak.HasValue ? "cao nhất " + pct(total.CpuLoad.Peak) : "",
+                chart.MetricColor(AppMetric.Cpu), b => b.Total.CpuLoad.Avg ?? 0);
+            statTiles[1].Delta = change(total.CpuLoad.Avg, prev.CpuLoad.Avg);
+
+            set(statTiles[2], "GPU", pct(total.GpuLoad.Avg), total.GpuLoad.Peak.HasValue ? "cao nhất " + pct(total.GpuLoad.Peak) : "",
+                chart.MetricColor(AppMetric.Gpu), b => b.Total.GpuLoad.Avg ?? 0);
+            statTiles[2].Delta = change(total.GpuLoad.Avg, prev.GpuLoad.Avg);
+
+            var p = total.Ping;
+            string pingSub = total.LostPct.HasValue ? "mất gói " + total.LostPct.Value.ToString("0.0", Inv).Replace('.', ',') + "%" : "";
+            set(statTiles[3], "Ping 1.1.1.1", p.Avg.HasValue ? Math.Round(p.Avg.Value).ToString(Inv) + " ms" : "—", pingSub,
+                t.Level(Theme.PingKey(p.Avg, p.N > 0 || total.PingLost > 0)), b => b.Total.Ping.Avg ?? 0);
+            statTiles[3].Delta = change(p.Avg, prev.Ping.Avg);
+            statTiles[3].UpIsBad = true;
         }
 
         void FillStats(HourRec r)
         {
-            var rows = new List<string[]>
+            Func<double?, string> deg = v => v.HasValue ? Math.Round(v.Value).ToString(Inv) + "°C" : "—";
+            Func<double?, string> gb = v => v.HasValue ? v.Value.ToString("0.0", Inv).Replace('.', ',') + " GB" : "—";
+            Func<double?, string> rate = v => v.HasValue ? Fmt.Rate(v) : "—";
+            double ram = Math.Max(recorder.RamTotal ?? 16, r.Ram.Peak ?? 0);
+            double vram = Math.Max(recorder.VramTotal ?? 8, r.Vram.Peak ?? 0);
+            double disk = BarChart.NiceMax(Math.Max(100, Math.Max(r.DiskRead.Peak ?? 0, r.DiskWrite.Peak ?? 0)));
+            meterList.Show(new List<Meter>
             {
-                new[] { "Chỉ số", "Trung bình", "Cao nhất" },
-                Row("CPU tải", r.CpuLoad, "0", "%"),
-                Row("CPU nhiệt", r.CpuTemp, "0", "°C"),
-                Row("GPU tải", r.GpuLoad, "0", "%"),
-                Row("GPU nhiệt", r.GpuTemp, "0", "°C"),
-                Row("RAM", r.Ram, "0.0", " GB"),
-                Row("VRAM", r.Vram, "0.0", " GB"),
-                Row("Ping 1.1.1.1", r.Ping, "0", " ms"),
-                new[] { "SSD đọc", r.DiskRead.N > 0 ? Fmt.Rate(r.DiskRead.Avg) : "—", r.DiskRead.N > 0 ? Fmt.Rate(r.DiskRead.Peak) : "—" },
-                new[] { "SSD ghi", r.DiskWrite.N > 0 ? Fmt.Rate(r.DiskWrite.Avg) : "—", r.DiskWrite.N > 0 ? Fmt.Rate(r.DiskWrite.Peak) : "—" },
-                new[] { "Mất gói", r.LostPct.HasValue ? r.LostPct.Value.ToString("0.0", Inv).Replace('.', ',') + "%" : "—", "" },
-            };
-            Table(statsTable, "Hiệu năng", rows, new[] { 1.4, 1, 1 });
+                new Meter { Name = "CPU nhiệt", Avg = r.CpuTemp.Avg, Max = r.CpuTemp.Peak, Format = deg, Level = v => Theme.LevelKey(v) },
+                new Meter { Name = "RAM", Avg = r.Ram.Avg, Max = r.Ram.Peak, Scale = ram, Format = gb, Level = v => Theme.LevelKey(v / ram * 100) },
+                new Meter { Name = "SSD đọc", Avg = r.DiskRead.Avg, Max = r.DiskRead.Peak, Scale = disk, Format = rate, Level = v => "cool" },
+                new Meter { Name = "GPU nhiệt", Avg = r.GpuTemp.Avg, Max = r.GpuTemp.Peak, Format = deg, Level = v => Theme.LevelKey(v) },
+                new Meter { Name = "VRAM", Avg = r.Vram.Avg, Max = r.Vram.Peak, Scale = vram, Format = gb, Level = v => Theme.LevelKey(v / vram * 100) },
+                new Meter { Name = "SSD ghi", Avg = r.DiskWrite.Avg, Max = r.DiskWrite.Peak, Scale = disk, Format = rate, Level = v => "cool" },
+            });
         }
-
-        static string[] Row(string name, Stat s, string fmt, string unit)
-        {
-            Func<double?, string> f = v => v.HasValue ? v.Value.ToString(fmt, Inv).Replace('.', ',') + unit : "—";
-            return new[] { name, f(s.Avg), f(s.Peak) };
-        }
-
-        void Table(Grid g, string title, List<string[]> rows, double[] widths)
-        {
-            g.Children.Clear();
-            g.RowDefinitions.Clear();
-            g.ColumnDefinitions.Clear();
-            foreach (var w in widths) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w, GridUnitType.Star) });
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var head = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
-            Grid.SetColumnSpan(head, widths.Length);
-            g.Children.Add(head);
-            for (int i = 0; i < rows.Count; i++)
-            {
-                g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                for (int j = 0; j < rows[i].Length; j++)
-                {
-                    var tb = new TextBlock
-                    {
-                        Text = rows[i][j], Margin = new Thickness(0, 2, 0, 2),
-                        Foreground = new SolidColorBrush(i == 0 ? t.Muted : t.Label),
-                        FontSize = i == 0 ? 11.5 : 13,
-                        TextAlignment = j == 0 ? TextAlignment.Left : TextAlignment.Right,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                    };
-                    if (j > 0 && i > 0) tb.FontFeatures();
-                    Grid.SetRow(tb, i + 1);
-                    Grid.SetColumn(tb, j);
-                    g.Children.Add(tb);
-                }
-            }
-        }
-
-        static string W(double w) { return Math.Round(w).ToString(Inv) + " W"; }
 
         static Color C(string hex) { return (Color)ColorConverter.ConvertFromString(hex); }
     }
@@ -597,13 +570,12 @@ namespace CoreGlow
         }
     }
 
-    // One chart for the whole period. Each column = 3 bars: electricity cost (right axis, đ),
-    // CPU load and GPU load (left axis, %); CPU / GPU temperature are lines on the left axis (°C).
-    // Colours (validated, palette slots 4 / 1 / 6): yellow = electricity, blue = CPU, green = GPU;
-    // a device keeps its hue, bars = load, lines = temperature. Hover = column details.
+    // One chart for the whole period, one 0-100 axis. Each column = 2 bars, CPU load and GPU load (%);
+    // CPU / GPU temperature are lines (°C). Blue = CPU, green = GPU: a device keeps its hue,
+    // bars = load, lines = temperature. Hover = column details, click = pick the column.
     public class BarChart : FrameworkElement
     {
-        const double AxisL = 44, AxisR = 50, AxisH = 22, Top = 34, Radius = 3;
+        const double AxisL = 44, AxisR = 12, AxisH = 22, Top = 34, Radius = 3;
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         static readonly Typeface Face = new Typeface(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         static readonly Typeface Bold = new Typeface(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
@@ -617,7 +589,6 @@ namespace CoreGlow
         public Action<int> ColumnClick;                          // column index, -1 = outside the columns
 
         bool Light { get { return t.Name == "light"; } }
-        Color PowerColor { get { return C(Light ? "#f2a600" : "#d28e05"); } }
         Color CpuColor { get { return C(Light ? "#257de0" : "#338ced"); } }
         Color GpuColor { get { return C(Light ? "#008a17" : "#0aac23"); } }
 
@@ -696,8 +667,6 @@ namespace CoreGlow
             return 10 * p;
         }
 
-        double MaxCost { get { return NiceMax(buckets.Count == 0 ? 0 : buckets.Max(b => b.Total.Cost)); } }
-
         static double Y(Rect plot, double fraction) { return plot.Bottom - plot.Height * Math.Max(0, Math.Min(1, fraction)); }
 
         protected override void OnRender(DrawingContext dc)
@@ -706,34 +675,29 @@ namespace CoreGlow
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));   // hit-testable
             var plot = Plot;
             double ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-            double max = MaxCost;
             var muted = new SolidColorBrush(t.Muted);
             var label = new SolidColorBrush(t.Label);
             var grid = new Pen(new SolidColorBrush(t.Track), 1);
 
             Legend(dc, plot, ppd, label);
 
-            // shared quarter gridlines: left = 0-100 (% and °C), right = đ
+            // quarter gridlines, 0-100 (% and °C)
             for (int i = 0; i <= 4; i++)
             {
                 double y = Math.Round(plot.Bottom - plot.Height * i / 4) + 0.5;
                 if (i > 0) dc.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
                 var l = Text((25 * i).ToString(Inv), 11, muted, Face, ppd);
                 dc.DrawText(l, new Point(plot.Left - 8 - l.Width, y - l.Height / 2));
-                var r = Text(FmtMoney.VndShort(max * i / 4), 11, muted, Face, ppd);
-                dc.DrawText(r, new Point(plot.Right + 8, y - r.Height / 2));
             }
             var ul = Text("% · °C", 11, muted, Bold, ppd);
             dc.DrawText(ul, new Point(plot.Left - 8 - ul.Width, plot.Top - 22));
-            var ur = Text("tiền (đ)", 11, muted, Bold, ppd);
-            dc.DrawText(ur, new Point(Math.Min(plot.Right + 8, ActualWidth - ur.Width), plot.Top - 22));
             dc.DrawLine(new Pen(new SolidColorBrush(t.Muted) { Opacity = 0.5 }, 1),
                 new Point(plot.Left, Math.Round(plot.Bottom) + 0.5), new Point(plot.Right, Math.Round(plot.Bottom) + 0.5));
 
             if (buckets.Count == 0) return;
             double slot = Slot;
             double gap = slot >= 24 ? 2 : 1;
-            double bw = Math.Max(2, Math.Min(26, (slot * 0.8 - 2 * gap) / 3));
+            double bw = Math.Max(2, Math.Min(28, (slot * 0.7 - gap) / 2));
             if (selected >= 0 && selected < buckets.Count)
                 dc.DrawRectangle(new SolidColorBrush(Theme.WithAlpha(t.Track, (byte)Math.Min(255, t.Track.A * 2))), null,
                     new Rect(plot.Left + slot * selected, plot.Top, slot, plot.Height));
@@ -747,13 +711,12 @@ namespace CoreGlow
             {
                 var b = buckets[i];
                 double cx = plot.Left + slot * (i + 0.5);
-                double x0 = cx - (3 * bw + 2 * gap) / 2;
+                double x0 = cx - (2 * bw + gap) / 2;
                 byte alpha = (byte)(focus >= 0 && focus != i ? 90 : 255);
                 if (b.Total.Secs > 0)
                 {
-                    Bar(dc, x0, bw, plot, b.Total.Cost / max, PowerColor, alpha);
-                    Bar(dc, x0 + bw + gap, bw, plot, (b.Total.CpuLoad.Avg ?? 0) / 100, CpuColor, alpha);
-                    Bar(dc, x0 + 2 * (bw + gap), bw, plot, (b.Total.GpuLoad.Avg ?? 0) / 100, GpuColor, alpha);
+                    Bar(dc, x0, bw, plot, (b.Total.CpuLoad.Avg ?? 0) / 100, CpuColor, alpha);
+                    Bar(dc, x0 + bw + gap, bw, plot, (b.Total.GpuLoad.Avg ?? 0) / 100, GpuColor, alpha);
                 }
                 bool current = now.HasValue && now.Value >= b.Start && now.Value < b.End;
                 bool picked = i == hover || i == selected;
@@ -813,7 +776,6 @@ namespace CoreGlow
             double x = plot.Left, y = 0;
             var items = new[]
             {
-                new { Text = "Tiền điện", Color = PowerColor, Line = false },
                 new { Text = "Tải CPU", Color = CpuColor, Line = false },
                 new { Text = "Tải GPU", Color = GpuColor, Line = false },
                 new { Text = "Nhiệt CPU", Color = CpuColor, Line = true },
@@ -847,7 +809,6 @@ namespace CoreGlow
             Func<double?, string> deg = v => v.HasValue ? Math.Round(v.Value).ToString(Inv) + "°C" : "—";
             var rows = new[]
             {
-                new { Key = "Tiền điện", Val = FmtMoney.Vnd(b.Cost) + " · " + FmtMoney.Energy(b.Wh), Color = (Color?)PowerColor, Line = false },
                 new { Key = "Tải CPU", Val = pct(b.CpuLoad.Avg), Color = (Color?)CpuColor, Line = false },
                 new { Key = "Tải GPU", Val = pct(b.GpuLoad.Avg), Color = (Color?)GpuColor, Line = false },
                 new { Key = "Nhiệt CPU", Val = deg(b.CpuTemp.Avg) + " (max " + deg(b.CpuTemp.Peak) + ")", Color = (Color?)CpuColor, Line = true },
@@ -930,12 +891,13 @@ namespace CoreGlow
 
 namespace CoreGlow
 {
-    // Apps chart: one row per app (heaviest overall first), five columns CPU / GPU / RAM / disk /
-    // network, each cell = value + thin bar relative to the heaviest app of that column.
+    // Apps chart: one row per app (heaviest overall first): icon, name, then five columns CPU / GPU /
+    // RAM / disk / network, each cell = value + thin bar relative to the heaviest app of that column.
     public class AppList : FrameworkElement
     {
-        const double HeadH = 26, RowH = 50, BarH = 4, Gutter = 8;
-        static readonly string[] Heads = { "CPU", "GPU", "RAM", "Ổ cứng", "Mạng" };
+        const double HeadH = 26, RowH = 50, BarH = 4, Gutter = 8, IconW = 32, IconSize = 22;
+        static readonly string[] Heads = { "CPU", "GPU", "RAM", "Ổ đọc/ghi", "Mạng" };
+        static readonly double[] Widths = { 1, 1, 1, 1.75, 1 };   // the disk cell holds two amounts
         static readonly Typeface Face = new Typeface(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         static readonly Typeface Bold = new Typeface(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
@@ -966,13 +928,14 @@ namespace CoreGlow
             var label = new SolidColorBrush(t.Label);
             var muted = new SolidColorBrush(t.Muted);
             var track = new SolidColorBrush(t.Track);
-            double cell = (w - Gutter * (Heads.Length - 1)) / Heads.Length;
-            Func<int, double> cx = k => k * (cell + Gutter);
+            double unit = (w - IconW - Gutter * (Heads.Length - 1)) / Widths.Sum();
+            Func<int, double> cx = k => IconW + Widths.Take(k).Sum() * unit + k * Gutter;
+            Func<int, double> cw = k => Widths[k] * unit;
 
             // column heads: colour swatch + name (the legend)
             for (int k = 0; k < Heads.Length; k++)
             {
-                var ft = Text(Heads[k], 11.5, label, Bold, ppd, cell - 12);
+                var ft = Text(Heads[k], 11.5, label, Bold, ppd, cw(k) - 12);
                 dc.DrawRoundedRectangle(new SolidColorBrush(colors[k]), null, new Rect(cx(k), ft.Height / 2 - 4, 8, 8), 2, 2);
                 dc.DrawText(ft, new Point(cx(k) + 12, 0));
             }
@@ -988,12 +951,14 @@ namespace CoreGlow
             {
                 var r = rows[i];
                 double y = HeadH + i * RowH;
-                dc.DrawText(Text(r.Name, 13, label, Face, ppd, w), new Point(0, y));
+                AppIconCache.Paint(dc, this, t, r.Name, 0, y + 6, IconSize);
+                dc.DrawText(Text(r.Name, 13, label, Face, ppd, w - IconW), new Point(IconW, y));
                 for (int k = 0; k < Heads.Length; k++)
                 {
-                    double x = cx(k);
+                    double x = cx(k), cell = cw(k);
                     bool zero = r.Value[k] <= 0;
-                    var v = Text(zero ? "–" : AppUsage.Format((AppMetric)k, r.Value[k]), 11.5, zero ? muted : label, Face, ppd, cell);
+                    string text = zero ? "–" : k == (int)AppMetric.Disk ? AppUsage.ReadWrite(r.DiskR, r.DiskW) : AppUsage.Format((AppMetric)k, r.Value[k]);
+                    var v = Text(text, 11.5, zero ? muted : label, Face, ppd, cell);
                     dc.DrawText(v, new Point(x, y + 19));
                     double by = y + 36;
                     dc.DrawRoundedRectangle(track, null, new Rect(x, by, cell, BarH), BarH / 2, BarH / 2);

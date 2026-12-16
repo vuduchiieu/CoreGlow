@@ -27,8 +27,8 @@ namespace CoreGlow
     public class WidgetWindow : Window
     {
         // Layout in logical px before scaling (the "Cỡ" menu / mouse wheel scale everything).
-        const double BaseW = 260, BaseH = 182, NoteH = 16, CardRadius = 18;
-        const double CostLineY = 138, SsdRowY = 150, CostRowY = 169;   // SSD speed row, electricity cost row
+        const double BaseW = 260, BaseH = 170, NoteH = 16, CardRadius = 18;
+        const double SsdLineY = 138, SsdRowY = 151;                     // divider, SSD speed row
         const double ShadowMargin = 16;                       // room for the drop shadow (background on)
         const double RingR = 40, RingW = 8, RingCy = 60;
         const double Sweep = 270, StartDeg = 90 + Sweep / 2;  // ring opens at the bottom
@@ -53,7 +53,6 @@ namespace CoreGlow
         Snapshot data = new Snapshot();
         double? pingMs;
         bool pingHas;
-        double monthCost;
 
         readonly Grid root = new Grid();
         readonly ScaleTransform scaleTf = new ScaleTransform(1, 1);
@@ -119,8 +118,6 @@ namespace CoreGlow
             {
                 hwnd = new WindowInteropHelper(this).Handle;
                 Win.MakeToolWindow(hwnd);
-                Win.WatchDisplayState(hwnd);                  // screens off -> monitors stop counting
-                HwndSource.FromHwnd(hwnd).AddHook(WndProc);
             };
             Loaded += (s, e) => Refresh();
             // Position only after WPF has shown the window (it re-applies Left/Top until then).
@@ -143,13 +140,6 @@ namespace CoreGlow
             };
         }
 
-        IntPtr WndProc(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
-        {
-            bool? on = Win.DisplayStateChange(msg, w, l);
-            if (on.HasValue) Displays.On = on.Value;
-            return IntPtr.Zero;
-        }
-
         void ShowDetail()
         {
             if (detail == null)
@@ -169,7 +159,6 @@ namespace CoreGlow
             bool hadNote = data.Note != "";
             data = reader.GetSnapshot();
             pingMs = ping.Latest(out pingHas);
-            monthCost = Power.Cost(recorder.MonthWh());
             SyncTheme(false);
             if (hadNote != (data.Note != "")) ApplyLayout();
 
@@ -543,7 +532,6 @@ namespace CoreGlow
             MemBar(dc, BaseW * 0.75, "VRAM", data.VramUsed, data.VramTotal, cur[3]);
             PingColumn(dc, BaseW / 2);
             SsdRow(dc);
-            CostRow(dc);
             if (data.Note != "")
             {
                 var ft = Text(data.Note, 10, FontWeights.Normal, t.Note);
@@ -599,6 +587,7 @@ namespace CoreGlow
         void SsdRow(DrawingContext dc)
         {
             double left = BaseW * 0.25 - MemBarW / 2, right = BaseW * 0.75 + MemBarW / 2;
+            if (!Bare) dc.DrawRectangle(B(t.Track), null, new Rect(left, SsdLineY, right - left, 1));
             var name = Text(Spaced("SSD"), 9, FontWeights.Bold, t.Muted);
             Draw(dc, name, new Point(left, SsdRowY - name.Height / 2));
             var parts = new[]
@@ -612,17 +601,6 @@ namespace CoreGlow
                 Draw(dc, p, new Point(x, SsdRowY + 4 - p.Baseline));   // shared baseline
                 x += p.WidthIncludingTrailingWhitespace;
             }
-        }
-
-        /// Bottom row: electricity cost so far this month (resets on the 1st).
-        void CostRow(DrawingContext dc)
-        {
-            double left = BaseW * 0.25 - MemBarW / 2, right = BaseW * 0.75 + MemBarW / 2;
-            if (!Bare) dc.DrawRectangle(B(t.Track), null, new Rect(left, CostLineY, right - left, 1));
-            var name = Text(Spaced("ĐIỆN T" + DateTime.Now.Month), 9, FontWeights.Bold, t.Muted);
-            Draw(dc, name, new Point(left, CostRowY - name.Height / 2));
-            var amount = Text(FmtMoney.Vnd(monthCost), 12, FontWeights.SemiBold, t.Label);
-            Draw(dc, amount, new Point(right - amount.Width, CostRowY - amount.Height / 2));
         }
 
         void MemBar(DrawingContext dc, double cx, string label, double? used, double? total, double fill)

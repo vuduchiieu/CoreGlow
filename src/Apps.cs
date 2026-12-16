@@ -73,6 +73,7 @@ namespace CoreGlow
     {
         public string Name;
         public double Score;                // sum of the app's shares of every metric
+        public double DiskR, DiskW;         // bytes (Value[Disk] = both)
         public readonly double[] Value = new double[5], Fraction = new double[5];
     }
 
@@ -124,7 +125,7 @@ namespace CoreGlow
             foreach (var kv in apps)
             {
                 if (kv.Key == Total) continue;
-                var r = new AppTableRow { Name = kv.Key };
+                var r = new AppTableRow { Name = kv.Key, DiskR = kv.Value.DiskR, DiskW = kv.Value.DiskW };
                 foreach (var m in metrics)
                 {
                     r.Value[(int)m] = Value(kv.Value, m, all.Secs, cores);
@@ -194,6 +195,12 @@ namespace CoreGlow
                 default:
                     return Fmt.Bytes(v);
             }
+        }
+
+        /// Disk cell: "9,5 GB/0,4 GB" (read / written).
+        public static string ReadWrite(double read, double written)
+        {
+            return Fmt.Bytes(read) + "/" + Fmt.Bytes(written);
         }
 
         static string Comma(string s) { return s.Replace('.', ','); }
@@ -335,7 +342,7 @@ namespace CoreGlow
             this.dir = dir;
             this.demo = demo;
             if (demo) FillDemo(demoSource);
-            else Recover();
+            else { AppIcons.Init(Path.Combine(dir, "app-paths.txt")); Recover(); }
         }
 
         string MonthPath(DateTime m) { return Path.Combine(dir, "apps-" + m.ToString("yyyy-MM", CultureInfo.InvariantCulture) + ".csv"); }
@@ -827,6 +834,62 @@ namespace CoreGlow
     }
 
     // Program name of a process: the exe's description, else the exe name.
+    // Which exe an app name came from (for its icon): the first path seen for each name, kept in
+    // history\app-paths.txt ("name<TAB>path" per line) so older hours get icons too.
+    public static class AppIcons
+    {
+        static readonly object gate = new object();
+        static Dictionary<string, string> paths;
+        static string file;
+
+        public static void Init(string path) { lock (gate) file = path; }
+
+        static void LoadLocked()
+        {
+            if (paths != null) return;
+            paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (file == null || !File.Exists(file)) return;
+                foreach (var line in File.ReadAllLines(file))
+                {
+                    int tab = line.IndexOf('\t');
+                    if (tab > 0 && !paths.ContainsKey(line.Substring(0, tab))) paths[line.Substring(0, tab)] = line.Substring(tab + 1);
+                }
+            }
+            catch (Exception ex) { Log.Error("Cannot read " + file, ex); }
+        }
+
+        public static void Remember(string name, string path)
+        {
+            if (name == AppUsage.SystemName || name == AppUsage.OtherName) return;
+            lock (gate)
+            {
+                LoadLocked();
+                if (paths.ContainsKey(name)) return;
+                paths[name] = path;
+                if (file == null) return;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file));
+                    File.AppendAllText(file, name + "\t" + path + "\r\n");
+                }
+                catch (Exception ex) { Log.Error("Cannot write " + file, ex); }
+            }
+        }
+
+        /// null when the app was never seen running.
+        public static string PathOf(string name)
+        {
+            lock (gate)
+            {
+                LoadLocked();
+                string p;
+                return paths.TryGetValue(name, out p) ? p : null;
+            }
+        }
+    }
+
     class AppNames
     {
         static readonly HashSet<string> SystemImages = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -870,6 +933,7 @@ namespace CoreGlow
                 if (name == "") name = exe != "" ? exe : AppUsage.CleanName(Path.GetFileNameWithoutExtension(path));
                 if (byPath.Count > 2000) byPath.Clear();
                 byPath[path] = name;
+                AppIcons.Remember(name, path);
             }
             return name;
         }

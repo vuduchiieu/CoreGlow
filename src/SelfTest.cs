@@ -17,7 +17,7 @@ namespace CoreGlow
             Colours();
             Formatting();
             ConfigRoundTrip();
-            PowerModel();
+            DiskRate();
             History();
             PeriodSplit();
             Apps();
@@ -123,83 +123,41 @@ namespace CoreGlow
 
         static bool Near(double a, double b, double tol = 1e-6) { return Math.Abs(a - b) <= tol; }
 
-        static void PowerModel()
+        static void DiskRate()
         {
-            Check(Near(Power.PsuEfficiency(375), 0.91) && Near(Power.PsuEfficiency(750), 0.88) &&
-                  Near(Power.PsuEfficiency(5000), 0.88), "psu curve points");
-            Check(Near(Power.PsuEfficiency(112.5), 0.865), "psu curve interpolates (15% load)");
-            Check(Power.PsuEfficiency(40) < Power.PsuEfficiency(150), "psu worse at light load");
-
-            var idle = Power.Estimate(new PowerInput { CpuW = 20, GpuW = 25, CpuLoad = 5, CpuTemp = 40, FanCooler = 0.4, FanCase = 0.5,
-                                                       DiskActive = 0, Monitors = 2, MonitorsW = 42 });
-            var game = Power.Estimate(new PowerInput { CpuW = 90, GpuW = 210, CpuLoad = 60, CpuTemp = 75, FanCooler = 0.9, FanCase = 0.8,
-                                                       DiskActive = 30, Monitors = 2, MonitorsW = 42 });
-            Check(Near(idle.Board, 17) && Near(game.Board, 24), "board = base + VRM loss");
-            Check(idle.Ram < game.Ram && Near(idle.Ram, 2 * 2.1), "ram follows cpu load (ddr4)");
-            Check(idle.Fans < game.Fans && game.Fans < 20, "fans follow speed");
-            Check(idle.Rest > 25 && idle.Rest < 50 && game.Rest > 45 && game.Rest < 90, "rest of case in range");
-            Check(Near(game.Wall, game.Dc + game.PsuLoss + 42) && game.PsuLoss > 0, "wall = dc + psu loss + monitors");
-            var off = Power.Estimate(new PowerInput { CpuW = 20, GpuW = 25, Monitors = 2, MonitorsW = 42, DisplaysOn = false });
-            Check(Near(off.Monitors, 1), "monitors off");
-            var noSensor = Power.Estimate(new PowerInput { CpuLoad = 50, GpuLoad = 50 });
-            Check(noSensor.CpuEstimated && noSensor.GpuEstimated && noSensor.Cpu > 0, "missing power sensors are estimated");
-            Check(Near(Power.FanFracFromTemp(40), 0.35) && Near(Power.FanFracFromTemp(90), 1), "fan from temp");
-            Check(Power.MonitorWatts("VA27AQ") == 25 && Power.MonitorWatts("PHL 240V5") == 17 &&
-                  Power.MonitorWatts("") == Power.MonitorDefaultW, "monitor table");
-
-            Check(Near(Power.Cost(1000), 4000), "4000 d per kWh");
-            Check(FmtMoney.Vnd(125437) == "125.400 đ" && FmtMoney.Vnd(850.4) == "850 đ" && FmtMoney.Vnd(0) == "0 đ", "vnd text");
-            Check(FmtMoney.VndShort(12500) == "13k" && FmtMoney.VndShort(2500) == "2,5k" && FmtMoney.VndShort(1500000) == "1,5tr", "vnd short");
-            Check(FmtMoney.Energy(850) == "850 Wh" && FmtMoney.Energy(12345) == "12,35 kWh", "energy text");
             Check(Fmt.Rate(0.42) == "0,4 MB/s" && Fmt.Rate(12.34) == "12,3 MB/s" && Fmt.Rate(512.4) == "512 MB/s" &&
                   Fmt.Rate(3100) == "3,0 GB/s" && Fmt.Rate(null) == "-- MB/s", "disk rate text");
-
-            var hw = new List<HardwareInfo>
-            {
-                H("Cpu", "i5", S("Power", "CPU Package", 34.1), S("Power", "CPU Cores", 32)),
-                H("GpuNvidia", "3070", S("Power", "GPU Package", 50)),
-                H("SuperIO", "NCT6687D", S("Fan", "CPU Fan", 900), S("Fan", "Pump Fan", 900), S("Fan", "System Fan #1", 1260),
-                  S("Fan", "System Fan #2", 0), S("Control", "System Fan #1", 65)),
-            };
-            double? cpuW, gpuW, cooler, caseFans;
-            Picker.PickPower(hw, out cpuW, out gpuW);
-            Check(cpuW == 34.1 && gpuW == 50, "power sensors");
-            Picker.PickFans(hw, out cooler, out caseFans);
-            Check(Near(cooler.Value, 0.5) && Near(caseFans.Value, 0.7), "fan groups skip empty headers");
-            Picker.PickFans(new List<HardwareInfo>(), out cooler, out caseFans);
-            Check(cooler == null && caseFans == null, "no fans");
         }
 
         static void History()
         {
             var r = new HourRec { Hour = new DateTime(2026, 12, 6, 14, 0, 0) };
             var s = new Snapshot { CpuLoad = 120, CpuTemp = 60, GpuLoad = 50, RamUsed = 10 };
-            var b = new PowerBreakdown { Cpu = 50, Gpu = 100, Board = 20, Ram = 4, Ssd = 1, Fans = 10, PsuLoss = 20, Monitors = 42 };
-            for (int i = 0; i < 3600; i++) Recorder.AddSample(r, s, b, 1, i % 100 == 0 ? (double?)null : 20 + i % 3, true);
-            Check(Near(r.Wh, 247, 1e-6) && Near(r.WhRest, 55, 1e-6) && Near(r.WhMon, 42, 1e-6) && Near(r.MaxW, 247), "hour energy");
+            for (int i = 0; i < 3600; i++) Recorder.AddSample(r, s, 1, i % 100 == 0 ? (double?)null : 20 + i % 3, true);
+            Check(Near(r.Secs, 3600), "hour time");
             Check(r.CpuLoad.Max == 100 && r.CpuTemp.Avg == 60 && r.GpuTemp.N == 0, "hour stats");
             Check(r.DiskRead.N == 0, "no disk reading recorded as none");
             Check(r.PingLost == 36 && Near(r.LostPct.Value, 1), "ping loss");
-            Check(Near(r.Cost, 988), "hour cost");
 
             var back = HourRec.FromCsv(HourRec.CsvHeader().Split(','), r.ToCsv());
-            Check(back != null && back.Hour == r.Hour && Near(back.Wh, r.Wh, 0.001) && back.Ping.N == r.Ping.N &&
+            Check(back != null && back.Hour == r.Hour && Near(back.Secs, r.Secs, 0.001) && back.Ping.N == r.Ping.N &&
                   Near(back.Ping.Avg.Value, r.Ping.Avg.Value, 0.001) && back.GpuTemp.N == 0, "csv round trip");
             Check(HourRec.FromCsv(new[] { "hour" }, "garbage") == null, "bad csv line");
-            var old = HourRec.FromCsv(new[] { "hour", "wh" }, "2026-01-02 03:00,12.5");
-            Check(old != null && Near(old.Wh, 12.5) && old.Ping.N == 0, "csv with fewer columns");
+            var old = HourRec.FromCsv(new[] { "hour", "secs", "wh", "cpu_load_avg", "cpu_load_max", "cpu_load_n" },
+                                      "2026-01-02 03:00,600,12.5,40,90,600");
+            Check(old != null && Near(old.Secs, 600) && Near(old.CpuLoad.Avg.Value, 40) && old.Ping.N == 0, "csv from an older version");
 
             var m = new HourRec();
             m.Merge(r);
             m.Merge(r);
-            Check(Near(m.Wh, 494, 1e-6) && Near(m.Secs, 7200) && m.Ping.N == 2 * r.Ping.N && Near(m.CpuTemp.Avg.Value, 60), "merge");
+            Check(Near(m.Secs, 7200) && m.Ping.N == 2 * r.Ping.N && Near(m.CpuTemp.Avg.Value, 60), "merge");
 
             string path = Path.Combine(Path.GetTempPath(), "coreglow_selftest_" + Guid.NewGuid().ToString("N") + ".csv");
             try
             {
                 File.WriteAllText(path, HourRec.CsvHeader() + "\n" + r.ToCsv() + "\n\nnot,a,row\n");
                 var list = Recorder.Load(path);
-                Check(list.Count == 1 && Near(list[0].Wh, r.Wh, 0.001), "load month file");
+                Check(list.Count == 1 && Near(list[0].Secs, r.Secs, 0.001), "load month file");
             }
             finally { try { File.Delete(path); } catch { } }
         }
@@ -212,19 +170,19 @@ namespace CoreGlow
             Check(Periods.StartOf(Period.Month, sat) == new DateTime(2026, 12, 1) && Periods.StartOf(Period.Year, sat) == new DateTime(2026, 1, 1), "month/year start");
             var hours = new List<HourRec>
             {
-                new HourRec { Hour = new DateTime(2026, 12, 5, 15, 0, 0), Wh = 100, Secs = 3600 },
-                new HourRec { Hour = new DateTime(2026, 12, 5, 16, 0, 0), Wh = 50, Secs = 1800 },
-                new HourRec { Hour = new DateTime(2026, 12, 7, 1, 0, 0), Wh = 10, Secs = 600 },
+                new HourRec { Hour = new DateTime(2026, 12, 5, 15, 0, 0), Secs = 3600 },
+                new HourRec { Hour = new DateTime(2026, 12, 5, 16, 0, 0), Secs = 1800 },
+                new HourRec { Hour = new DateTime(2026, 12, 7, 1, 0, 0), Secs = 600 },
             };
             var day = Periods.Split(Period.Day, new DateTime(2026, 12, 5), hours);
-            Check(day.Count == 24 && Near(day[15].Total.Wh, 100) && Near(day[16].Total.Wh, 50) && day[23].Title == "23:00 – 24:00", "day buckets");
+            Check(day.Count == 24 && Near(day[15].Total.Secs, 3600) && Near(day[16].Total.Secs, 1800) && day[23].Title == "23:00 – 24:00", "day buckets");
             var week = Periods.Split(Period.Week, new DateTime(2026, 11, 30), hours);
-            Check(week.Count == 7 && week[0].Label == "T2" && week[6].Label == "CN" && Near(week[5].Total.Wh, 150) && Near(week.Sum(x => x.Total.Wh), 150), "week buckets");
+            Check(week.Count == 7 && week[0].Label == "T2" && week[6].Label == "CN" && Near(week[5].Total.Secs, 5400) && Near(week.Sum(x => x.Total.Secs), 5400), "week buckets");
             var month = Periods.Split(Period.Month, new DateTime(2026, 12, 1), hours);
-            Check(month.Count == 31 && Near(month[6].Total.Wh, 10), "month buckets");
+            Check(month.Count == 31 && Near(month[6].Total.Secs, 600), "month buckets");
             Check(Periods.Split(Period.Month, new DateTime(2027, 2, 1), hours).Count == 28, "february");
             var year = Periods.Split(Period.Year, new DateTime(2026, 1, 1), hours);
-            Check(year.Count == 12 && year[11].Label == "T12" && Near(year[11].Total.Wh, 160), "year buckets");
+            Check(year.Count == 12 && year[11].Label == "T12" && Near(year[11].Total.Secs, 6000), "year buckets");
             Func<int[], List<Bucket>> mk = used =>
             {
                 var l = Periods.Split(Period.Day, new DateTime(2026, 12, 5), new List<HourRec>());
@@ -282,6 +240,7 @@ namespace CoreGlow
                   Near(table[0].Value[3], 2e9) && Near(table[1].Fraction[0], 1) && Near(table[0].Fraction[0], 1.0 / 3, 1e-6) &&
                   table[1].Fraction[3] == 0.25 && table[2].Value[1] == 0, "apps chart rows (Chrome leads on disk + network)");
             Check(AppUsage.Table(null, 16).Count == 0, "apps chart empty");
+            Check(table[0].DiskR == 0 && table[0].DiskW == 2e9 && AppUsage.ReadWrite(1.02e10, 4.3e8) == "9,5 GB/410 MB", "disk read/write cell");
             var ram = AppUsage.Rank(h, AppMetric.Ram, 16, out total);
             Check(Near(ram[0].Value, 3) && Near(total, 5), "app average ram");
             var net = AppUsage.Rank(h, AppMetric.Net, 16, out total);

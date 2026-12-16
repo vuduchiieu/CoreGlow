@@ -92,45 +92,6 @@ namespace CoreGlow
             }
         }
 
-        public static readonly string[] CpuPowerNames = { "CPU Package" };
-        public static readonly string[] GpuPowerNames = { "GPU Package", "GPU Board Power", "GPU Power" };
-
-        static double? First(HardwareInfo h, string type, string[] names)
-        {
-            if (h == null) return null;
-            foreach (var n in names)
-            {
-                var v = Find(h.Sensors, type, n);
-                if (v.HasValue) return v;
-            }
-            return null;
-        }
-
-        /// Watts from the CPU package and the GPU board (null = not reported).
-        public static void PickPower(List<HardwareInfo> hw, out double? cpuW, out double? gpuW)
-        {
-            cpuW = First(hw.FirstOrDefault(h => h.Type == "Cpu"), "Power", CpuPowerNames);
-            gpuW = First(SelectGpu(hw), "Power", GpuPowerNames);
-        }
-
-        /// Mainboard fan headers (RPM), 0-1 of Power.FanMaxRpm: "CPU Fan" / "Pump Fan" = CPU cooler,
-        /// the "System Fan" headers = case fans. Headers reading 0 RPM have nothing plugged in.
-        public static void PickFans(List<HardwareInfo> hw, out double? cooler, out double? caseFans)
-        {
-            var c = new List<double>();
-            var s = new List<double>();
-            foreach (var h in hw.Where(h => h.Type == "SuperIO" || h.Type == "EmbeddedController"))
-                foreach (var x in h.Sensors.Where(x => x.Type == "Fan" && x.Value.HasValue && x.Value.Value > 100))
-                {
-                    double f = Math.Min(1, x.Value.Value / Power.FanMaxRpm);
-                    if (x.Name.StartsWith("CPU", StringComparison.OrdinalIgnoreCase) ||
-                        x.Name.StartsWith("Pump", StringComparison.OrdinalIgnoreCase)) c.Add(f);
-                    else s.Add(f);
-                }
-            cooler = c.Count > 0 ? (double?)c.Average() : null;
-            caseFans = s.Count > 0 ? (double?)s.Average() : null;
-        }
-
         public static void PickVram(List<HardwareInfo> hw, out double? usedGb, out double? totalGb)
         {
             usedGb = null; totalGb = null;
@@ -149,7 +110,6 @@ namespace CoreGlow
     public class Snapshot
     {
         public double? CpuLoad, CpuTemp, GpuLoad, GpuTemp, RamUsed, RamTotal, VramUsed, VramTotal;
-        public double? CpuPower, GpuPower, FanCooler, FanCase, DiskActive;
         public double? DiskRead, DiskWrite;                       // MB/s, all disks
         public string Note = "";                                  // yellow line at the bottom of the card
         public Snapshot Clone() { return (Snapshot)MemberwiseClone(); }
@@ -219,7 +179,7 @@ namespace CoreGlow
         Snapshot data = new Snapshot();
         object computer;
         string lhmNote = "", lastError;
-        PerformanceCounter cpuCounter, diskIdle, diskRead, diskWrite;
+        PerformanceCounter cpuCounter, diskRead, diskWrite;
         public Action<Snapshot> OnSample;                        // called on this thread with every reading
 
         public SensorReader(bool demo, bool isAdmin)
@@ -288,8 +248,6 @@ namespace CoreGlow
                 GpuTemp = 62 + 24 * Math.Sin(t / 9 + 2), GpuLoad = 50 + 45 * Math.Sin(t / 4 + 1),
                 RamUsed = 11 + 3 * Math.Sin(t / 11), RamTotal = 15.8,
                 VramUsed = 5 + 2.6 * Math.Sin(t / 6), VramTotal = 8,
-                CpuPower = 40 + 60 * Math.Max(0, Math.Sin(t / 3)), GpuPower = 60 + 140 * Math.Max(0, Math.Sin(t / 4 + 1)),
-                FanCooler = 0.5 + 0.3 * Math.Sin(t / 7), FanCase = 0.6 + 0.2 * Math.Sin(t / 9), DiskActive = 10 + 10 * Math.Sin(t),
                 DiskRead = Math.Max(0, 180 * Math.Sin(t / 5)), DiskWrite = Math.Max(0, 6 * Math.Sin(t / 2)),
             };
         }
@@ -298,10 +256,9 @@ namespace CoreGlow
         {
             try
             {
-                diskIdle = new PerformanceCounter("PhysicalDisk", "% Idle Time", "_Total");
                 diskRead = new PerformanceCounter("PhysicalDisk", "Disk Read Bytes/sec", "_Total");
                 diskWrite = new PerformanceCounter("PhysicalDisk", "Disk Write Bytes/sec", "_Total");
-                diskIdle.NextValue(); diskRead.NextValue(); diskWrite.NextValue();
+                diskRead.NextValue(); diskWrite.NextValue();
             }
             catch (Exception ex) { Log.Error("Disk counters unavailable", ex); }
             try
@@ -333,8 +290,6 @@ namespace CoreGlow
                     Picker.PickCpu(hw, out name, out s.CpuLoad, out s.CpuTemp);
                     Picker.PickGpu(hw, out name, out s.GpuLoad, out s.GpuTemp);
                     Picker.PickVram(hw, out s.VramUsed, out s.VramTotal);
-                    Picker.PickPower(hw, out s.CpuPower, out s.GpuPower);
-                    Picker.PickFans(hw, out s.FanCooler, out s.FanCase);
                 }
                 catch (Exception ex)
                 {
@@ -350,10 +305,6 @@ namespace CoreGlow
             }
             double total, used;
             if (Win.GetMemory(out total, out used)) { s.RamTotal = total; s.RamUsed = used; }
-            if (diskIdle != null)
-            {
-                try { s.DiskActive = Math.Max(0, Math.Min(100, 100 - diskIdle.NextValue())); } catch { }
-            }
             const double MB = 1024 * 1024;
             if (diskRead != null)
             {
@@ -424,10 +375,6 @@ namespace CoreGlow
                 Console.WriteLine("GPU: name={0} load={1} temp={2}", name, load, temp);
                 Picker.PickVram(hw, out used, out total);
                 Console.WriteLine("VRAM: used_gb={0:0.00} total_gb={1:0.00}", used, total);
-                double? cpuW, gpuW, cooler, caseFans;
-                Picker.PickPower(hw, out cpuW, out gpuW);
-                Picker.PickFans(hw, out cooler, out caseFans);
-                Console.WriteLine("Power: cpu_w={0:0.0} gpu_w={1:0.0}  fans: cooler={2:0.00} case={3:0.00}", cpuW, gpuW, cooler, caseFans);
                 if (!Win.IsAdmin())
                 {
                     Console.WriteLine();

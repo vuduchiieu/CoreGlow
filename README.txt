@@ -22,12 +22,9 @@ Sử dụng
 - Thanh ngang: RAM (cột CPU) và VRAM (cột GPU).
 - Giữa hai vòng: PING (ms) tới 1.1.1.1, đo mỗi giây. Xanh lá <50, vàng 50-99, cam 100-149,
   đỏ từ 150; "×" = mất gói / không có mạng.
-- Dòng dưới cùng: tiền điện tháng này (4.000 đ/kWh), tự về 0 ngày 1 hằng tháng.
-  Điện tính ở ổ cắm: CPU + card màn hình đo thật; main, RAM, SSD, quạt (theo tốc độ quạt),
-  hao hụt nguồn 750 W Gold (theo tải) và 2 màn hình (chỉ khi màn sáng) là ước tính.
-  Các con số ước tính nằm ở đầu src\Power.cs. Chỉ tính lúc CoreGlow đang chạy.
-- Chuột phải > Chi tiết…: tiền điện, điện năng, thời gian bật, CPU/GPU/RAM/VRAM/ping
-  theo ngày / tuần / tháng / năm (phím ← → để lùi/tiến, Esc để đóng).
+- Dòng dưới cùng: tốc độ đọc / ghi SSD (tất cả ổ).
+- Chuột phải > Chi tiết…: thời gian bật, tải và nhiệt độ CPU/GPU, RAM/VRAM, SSD, ping
+  theo ngày / tuần / tháng / năm (phím ← → để lùi/tiến, Esc để đóng); mỗi ô so với kỳ trước.
   Ô "Ứng dụng": app nào dùng bao nhiêu CPU, GPU, RAM, ổ cứng, mạng trong khoảng đang xem;
   bấm một cột trên biểu đồ để xem riêng giờ/ngày đó, bấm lại (hoặc Esc) để bỏ chọn.
   Ổ cứng và mạng theo app cần quyền Admin.
@@ -70,5 +67,6 @@ Build từ mã nguồn
 
 Dữ liệu: %APPDATA%\CoreGlow\config.json, coreglow.log và history\YYYY-MM.csv (lịch sử theo giờ,
 mỗi tháng một file, ghi mỗi phút). Theo app: history\apps-YYYY-MM.csv (mỗi giờ thêm các app nặng
-nhất về CPU, GPU, RAM, ổ cứng, mạng) và history\apps-now.csv (giờ đang chạy, ghi 5 phút một lần).
+nhất về CPU, GPU, RAM, ổ cứng, mạng) và history\apps-now.csv (giờ đang chạy, ghi 5 phút một lần);
+history\app-paths.txt nhớ file exe của từng app để hiện icon.
 Ghi công thư viện: xem NOTICE.txt

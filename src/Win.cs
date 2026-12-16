@@ -132,26 +132,6 @@ namespace CoreGlow
             catch { return 1.0; }
         }
 
-        // Screens on/off: GUID_CONSOLE_DISPLAY_STATE arrives as WM_POWERBROADCAST /
-        // PBT_POWERSETTINGCHANGE (data: 0 = off, 1 = on, 2 = dimmed).
-        static Guid ConsoleDisplayState = new Guid("6FE69556-704A-47A0-8F24-C28D936FDA47");
-
-        public static void WatchDisplayState(IntPtr hwnd)
-        {
-            try { RegisterPowerSettingNotification(hwnd, ref ConsoleDisplayState, 0); }
-            catch (Exception ex) { Log.Error("Cannot watch display state", ex); }
-        }
-
-        /// null = not a display state message; otherwise true when the screens are on.
-        public static bool? DisplayStateChange(int msg, IntPtr wParam, IntPtr lParam)
-        {
-            const int WM_POWERBROADCAST = 0x218, PBT_POWERSETTINGCHANGE = 0x8013;
-            if (msg != WM_POWERBROADCAST || wParam.ToInt64() != PBT_POWERSETTINGCHANGE || lParam == IntPtr.Zero) return null;
-            var g = (Guid)Marshal.PtrToStructure(lParam, typeof(Guid));
-            if (g != ConsoleDisplayState) return null;
-            return Marshal.ReadInt32(lParam, 20) != 0;
-        }
-
         /// Dark title bar for normal windows (Windows 10 20H1+ / 11).
         public static void DarkTitleBar(IntPtr hwnd, bool dark)
         {
@@ -184,7 +164,6 @@ namespace CoreGlow
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
-        [DllImport("user32.dll")] static extern IntPtr RegisterPowerSettingNotification(IntPtr h, ref Guid g, int flags);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
     }
 

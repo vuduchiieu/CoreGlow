@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Management;
 using System.Text;
 
 namespace CoreGlow
@@ -38,7 +37,7 @@ namespace CoreGlow
     public class HourRec
     {
         public DateTime Hour;
-        public double Secs, Wh, WhCpu, WhGpu, WhRest, WhMon, MaxW;
+        public double Secs;
         public long PingLost;
         public readonly Stat CpuLoad = new Stat(), CpuTemp = new Stat(), GpuLoad = new Stat(), GpuTemp = new Stat(),
                              Ram = new Stat(), Vram = new Stat(), Ping = new Stat(), DiskRead = new Stat(), DiskWrite = new Stat();
@@ -47,8 +46,6 @@ namespace CoreGlow
             { "cpu_load", "cpu_temp", "gpu_load", "gpu_temp", "ram", "vram", "ping", "disk_read", "disk_write" };
         Stat[] Stats { get { return new[] { CpuLoad, CpuTemp, GpuLoad, GpuTemp, Ram, Vram, Ping, DiskRead, DiskWrite }; } }
 
-        public double Cost { get { return Power.Cost(Wh); } }
-        public double? AvgW { get { return Secs > 0 ? (double?)(Wh * 3600 / Secs) : null; } }
         public double? LostPct
         {
             get { long n = Ping.N + PingLost; return n > 0 ? (double?)(100.0 * PingLost / n) : null; }
@@ -56,8 +53,7 @@ namespace CoreGlow
 
         public void Merge(HourRec o)
         {
-            Secs += o.Secs; Wh += o.Wh; WhCpu += o.WhCpu; WhGpu += o.WhGpu; WhRest += o.WhRest; WhMon += o.WhMon;
-            MaxW = Math.Max(MaxW, o.MaxW);
+            Secs += o.Secs;
             PingLost += o.PingLost;
             var a = Stats; var b = o.Stats;
             for (int i = 0; i < a.Length; i++) a[i].Merge(b[i]);
@@ -70,7 +66,7 @@ namespace CoreGlow
 
         public static string CsvHeader()
         {
-            var cols = new List<string> { "hour", "secs", "wh", "wh_cpu", "wh_gpu", "wh_rest", "wh_mon", "max_w", "ping_lost" };
+            var cols = new List<string> { "hour", "secs", "ping_lost" };
             foreach (var n in StatNames) { cols.Add(n + "_avg"); cols.Add(n + "_max"); cols.Add(n + "_n"); }
             return string.Join(",", cols);
         }
@@ -79,8 +75,7 @@ namespace CoreGlow
         {
             var v = new List<string>
             {
-                Hour.ToString(TimeFormat, Inv), F(Secs), F(Wh), F(WhCpu), F(WhGpu), F(WhRest), F(WhMon), F(MaxW),
-                PingLost.ToString(Inv),
+                Hour.ToString(TimeFormat, Inv), F(Secs), PingLost.ToString(Inv),
             };
             foreach (var s in Stats)
             {
@@ -105,8 +100,7 @@ namespace CoreGlow
             DateTime hour;
             if (!DateTime.TryParseExact(get("hour"), TimeFormat, Inv, DateTimeStyles.None, out hour)) return null;
             var r = new HourRec { Hour = hour };
-            r.Secs = D(get("secs")); r.Wh = D(get("wh")); r.WhCpu = D(get("wh_cpu")); r.WhGpu = D(get("wh_gpu"));
-            r.WhRest = D(get("wh_rest")); r.WhMon = D(get("wh_mon")); r.MaxW = D(get("max_w"));
+            r.Secs = D(get("secs"));                             // older files also have wh_* columns: ignored
             r.PingLost = (long)D(get("ping_lost"));
             var stats = r.Stats;
             for (int i = 0; i < StatNames.Length; i++)
@@ -128,10 +122,9 @@ namespace CoreGlow
     }
 
     // Records every reading into hourly totals; one CSV per month in %APPDATA%\CoreGlow\history.
-    // The card's "this month" cost is simply the current month's file, so it starts at 0 on the 1st.
     public class Recorder
     {
-        const double SaveEverySeconds = 60, MaxStepSeconds = 5, MonitorRefreshSeconds = 30;
+        const double SaveEverySeconds = 60, MaxStepSeconds = 5;
 
         readonly string dir;
         readonly bool demo;
@@ -139,14 +132,9 @@ namespace CoreGlow
         readonly object gate = new object();
         readonly Dictionary<DateTime, List<HourRec>> pastMonths = new Dictionary<DateTime, List<HourRec>>();
         Dictionary<DateTime, HourRec> cur = new Dictionary<DateTime, HourRec>();
-        DateTime curMonth, lastSample, lastSave, lastMonitors;
+        DateTime curMonth, lastSample, lastSave;
         bool dirty;
-        PowerBreakdown last;
-
-        // Machine facts (read once / every 30 s on the sensor thread).
-        int ramSticks = Power.RamSticksDefault;
-        bool ddr5;
-        List<string> monitors = new List<string>();
+        double? ramTotal, vramTotal;
 
         public Recorder(string dir, PingMonitor ping, bool demo)
         {
@@ -155,27 +143,14 @@ namespace CoreGlow
             this.demo = demo;
             var now = DateTime.Now;
             curMonth = new DateTime(now.Year, now.Month, 1);
-            if (demo) FillDemo(now);
+            if (demo) { FillDemo(now); ramTotal = 15.8; vramTotal = 8; }
             else foreach (var r in LoadMonth(curMonth)) cur[r.Hour] = r;
             lastSave = now;
         }
 
-        bool inited;
-
-        void Init()
-        {
-            if (demo) { monitors = new List<string> { "VA27AQ", "240V5" }; return; }
-            Machine.Memory(ref ramSticks, ref ddr5);
-            Log.Info(string.Format("Power model: {0} RAM sticks, ddr5={1}", ramSticks, ddr5));
-        }
-
-        /// Latest estimate (watts by part), null before the first reading.
-        public PowerBreakdown Last { get { lock (gate) return last; } }
-
-        public double MonthWh()
-        {
-            lock (gate) return cur.Values.Sum(r => r.Wh);
-        }
+        /// Installed RAM / VRAM (GB) from the latest reading, null before the first one.
+        public double? RamTotal { get { lock (gate) return ramTotal; } }
+        public double? VramTotal { get { lock (gate) return vramTotal; } }
 
         /// Hours in [from, to), oldest first.
         public List<HourRec> Range(DateTime from, DateTime to)
@@ -210,54 +185,31 @@ namespace CoreGlow
         public void Add(Snapshot s)
         {
             var now = DateTime.Now;
-            if (!inited) { inited = true; Init(); }
-            if (!demo && (now - lastMonitors).TotalSeconds >= MonitorRefreshSeconds)
-            {
-                var found = Machine.Monitors();
-                if (found.Count == 0)                             // WMI failed: one unknown model per screen
-                    found = Enumerable.Repeat("", System.Windows.Forms.Screen.AllScreens.Length).ToList();
-                monitors = found;
-                lastMonitors = now;
-            }
             bool hasPing;
             double? pingMs = ping.Latest(out hasPing);
-            var input = new PowerInput
-            {
-                CpuW = s.CpuPower, GpuW = s.GpuPower, CpuLoad = s.CpuLoad, GpuLoad = s.GpuLoad, CpuTemp = s.CpuTemp,
-                FanCooler = s.FanCooler, FanCase = s.FanCase, DiskActive = s.DiskActive,
-                RamSticks = ramSticks, Ddr5 = ddr5, DisplaysOn = Displays.On,
-                Monitors = monitors.Count, MonitorsW = monitors.Sum(m => Power.MonitorWatts(m)),
-            };
-            var b = Power.Estimate(input);
 
             lock (gate)
             {
                 double dt = lastSample == DateTime.MinValue ? 1 : (now - lastSample).TotalSeconds;
                 if (dt <= 0 || dt > MaxStepSeconds) dt = 1;      // after sleep / clock change: count one tick
                 lastSample = now;
-                last = b;
+                if (s.RamTotal.HasValue) ramTotal = s.RamTotal;
+                if (s.VramTotal.HasValue) vramTotal = s.VramTotal;
 
                 var month = new DateTime(now.Year, now.Month, 1);
                 if (month != curMonth) SwitchMonth(month);
                 var hour = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0);
                 HourRec r;
                 if (!cur.TryGetValue(hour, out r)) cur[hour] = r = new HourRec { Hour = hour };
-                AddSample(r, s, b, dt, pingMs, hasPing);
+                AddSample(r, s, dt, pingMs, hasPing);
                 dirty = true;
                 if ((now - lastSave).TotalSeconds >= SaveEverySeconds) SaveLocked(now);
             }
         }
 
-        public static void AddSample(HourRec r, Snapshot s, PowerBreakdown b, double dt, double? pingMs, bool hasPing)
+        public static void AddSample(HourRec r, Snapshot s, double dt, double? pingMs, bool hasPing)
         {
-            double h = dt / 3600;
             r.Secs += dt;
-            r.Wh += b.Wall * h;
-            r.WhCpu += b.Cpu * h;
-            r.WhGpu += b.Gpu * h;
-            r.WhRest += b.Rest * h;
-            r.WhMon += b.Monitors * h;
-            r.MaxW = Math.Max(r.MaxW, b.Wall);
             r.CpuLoad.Add(s.CpuLoad.HasValue ? (double?)Fmt.Clamp(s.CpuLoad.Value) : null);
             r.CpuTemp.Add(s.CpuTemp);
             r.GpuLoad.Add(s.GpuLoad.HasValue ? (double?)Fmt.Clamp(s.GpuLoad.Value) : null);
@@ -364,13 +316,8 @@ namespace CoreGlow
                     s.VramUsed = (game ? 6 : 1.5) + rnd.NextDouble();
                     s.DiskRead = rnd.NextDouble() < 0.1 ? 300 * rnd.NextDouble() : 2 * rnd.NextDouble();
                     s.DiskWrite = rnd.NextDouble() < 0.05 ? 150 * rnd.NextDouble() : rnd.NextDouble();
-                    var b = Power.Estimate(new PowerInput
-                    {
-                        CpuW = 20 + s.CpuLoad.Value * 1.1, GpuW = 25 + 190 * g, CpuLoad = s.CpuLoad, CpuTemp = s.CpuTemp,
-                        Monitors = 2, MonitorsW = 42,
-                    });
                     double? p = rnd.NextDouble() < 0.01 ? null : (double?)(18 + 15 * rnd.NextDouble() * rnd.NextDouble());
-                    AddSample(r, s, b, 60, p, true);
+                    AddSample(r, s, 60, p, true);
                 }
                 var m = new DateTime(h.Year, h.Month, 1);
                 if (m == curMonth) cur[h] = r;
@@ -384,59 +331,5 @@ namespace CoreGlow
         }
     }
 
-    // Whether Windows has the screens on (set by the widget from power notifications).
-    public static class Displays
-    {
-        public static volatile bool On = true;
-    }
 
-    // Hardware facts from WMI.
-    static class Machine
-    {
-        /// Number of RAM sticks and whether they are DDR5 (SMBIOS memory type 34/35).
-        public static void Memory(ref int sticks, ref bool ddr5)
-        {
-            try
-            {
-                using (var q = new ManagementObjectSearcher("SELECT SMBIOSMemoryType FROM Win32_PhysicalMemory"))
-                {
-                    int n = 0;
-                    bool five = false;
-                    foreach (ManagementObject o in q.Get())
-                    {
-                        n++;
-                        object t = o["SMBIOSMemoryType"];
-                        if (t != null && (Convert.ToInt32(t) == 34 || Convert.ToInt32(t) == 35)) five = true;
-                    }
-                    if (n > 0) { sticks = n; ddr5 = five; }
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Cannot read RAM info", ex);
-            }
-        }
-
-        /// Model names of the connected monitors ("VA27AQ", "PHL 240V5", ...).
-        public static List<string> Monitors()
-        {
-            var list = new List<string>();
-            try
-            {
-                using (var q = new ManagementObjectSearcher(@"root\wmi", "SELECT UserFriendlyName, Active FROM WmiMonitorID"))
-                    foreach (ManagementObject o in q.Get())
-                    {
-                        if (o["Active"] is bool && !(bool)o["Active"]) continue;
-                        var chars = o["UserFriendlyName"] as ushort[];
-                        string name = chars == null ? "" : new string(chars.TakeWhile(c => c != 0).Select(c => (char)c).ToArray());
-                        list.Add(name.Trim());
-                    }
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Cannot list monitors", ex);
-            }
-            return list;
-        }
-    }
 }
